@@ -5,8 +5,9 @@ namespace to the Sonatype Central Portal, a Central user token, and a GPG
 signing key whose public key is available to consumers. Never commit tokens,
 private keys, or passphrases.
 
-Use Maven 3 for release publication. The `release` Maven profile attaches
-sources and Javadoc, signs artifacts, and uses the Central publishing plugin
+Use Maven 3.9.9 or later within the Maven 3 series for release publication.
+The `release` Maven profile attaches sources and Javadoc, signs artifacts, and
+uses the Central publishing plugin
 with server ID `central`. For a local release, configure that server in Maven
 `settings.xml` with the Central token username and password, and configure GPG
 signing for your environment. Use a non-SNAPSHOT project version, verify the
@@ -38,8 +39,9 @@ been published.
    above. Verify the public signing key is available to consumers.
 2. Choose an unused release version. For example, change the current
    `0.1.0-SNAPSHOT` project version to `0.1.0` in `pom.xml`; update the
-   changelog, run `mvn verify` with Maven 3 and a full JDK, and review and commit
-   the release changes. Confirm the selected commit contains the exact
+   changelog, run `mvn verify` with Maven 3.9.9 or later in the Maven 3 series
+   and a full JDK, and review and commit the release changes. Confirm the
+   selected commit contains the exact
    non-SNAPSHOT version.
 3. After approval, create and push the matching tag on that commit, for example
    `v0.1.0`. This starts a real publication. Do not also run a local deploy

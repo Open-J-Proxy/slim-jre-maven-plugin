@@ -43,8 +43,9 @@ Applications that load files outside the analyzed inputs need particular care.
 ## JDK and platform compatibility
 
 `jdeps` and `jlink` come from a full JDK, and `jlink` uses the modules supplied
-by that JDK. Run Maven with Java 17 or later and use a JDK appropriate for the
-application and intended runtime. The generated runtime is platform-specific:
+by that JDK. Run Maven 3.9.9 or later with Java 17 or later and use a JDK
+appropriate for the application and intended runtime. The generated runtime is
+platform-specific:
 match the operating system and CPU architecture of the JDK to the deployment
 environment. For Linux containers, also match the C library and ABI (for
 example, glibc and musl are not interchangeable). A runtime built with a

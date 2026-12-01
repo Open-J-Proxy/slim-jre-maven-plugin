@@ -158,10 +158,10 @@ final class RuntimeBuilder {
                 List<String> diagnostic = new ArrayList<>(args);
                 diagnostic.remove("--ignore-missing-deps");
                 diagnostic.set(diagnostic.indexOf("--print-module-deps"), "--missing-deps");
-                missingOutput = command(diagnostic);
+                missingOutput = jdeps(work, diagnostic);
                 if (!missingOutput.isBlank()) log.warn("Unresolved dependencies:\n" + missingOutput);
             }
-            String analysis = command(args);
+            String analysis = jdeps(work, args);
             for (String line : analysis.split("\\R")) {
                 if (line.toLowerCase(java.util.Locale.ROOT).contains("warning")) log.warn(line);
             }
@@ -426,6 +426,42 @@ final class RuntimeBuilder {
     private String command(List<String> args) throws Exception {
         return command(args, Map.of());
     }
+
+    private String jdeps(Path work, List<String> args) throws Exception {
+        Path argfile = work.resolve("jdeps.args");
+        List<String> lines = new ArrayList<>();
+        lines.add(quoteArg("--module"));
+        lines.add(quoteArg("jdk.jdeps/com.sun.tools.jdeps.Main"));
+        for (String arg : args.subList(1, args.size())) lines.add(quoteArg(arg));
+        var encoding = java.nio.charset.Charset.forName(System.getProperty("native.encoding",
+                java.nio.charset.Charset.defaultCharset().name())).newEncoder()
+                .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT);
+        try (var writer = new java.io.BufferedWriter(new java.io.OutputStreamWriter(Files.newOutputStream(argfile), encoding))) {
+            for (String line : lines) {
+                writer.write(line);
+                writer.newLine();
+            }
+        }
+        return command(List.of(tool("java").toString(), "@" + argfile));
+    }
+
+    private static String quoteArg(String value) {
+        StringBuilder out = new StringBuilder("\"");
+        for (char ch : value.toCharArray()) {
+            switch (ch) {
+                case '\\' -> out.append("\\\\");
+                case '"' -> out.append("\\\"");
+                case '\n' -> out.append("\\n");
+                case '\r' -> out.append("\\r");
+                case '\t' -> out.append("\\t");
+                case '\f' -> out.append("\\f");
+                default -> out.append(ch);
+            }
+        }
+        return out.append('"').toString();
+    }
+
     private String command(List<String> args, Map<String, String> environment) throws Exception {
         log.debug("Running " + args);
         ProcessBuilder builder = new ProcessBuilder(args).redirectErrorStream(true);

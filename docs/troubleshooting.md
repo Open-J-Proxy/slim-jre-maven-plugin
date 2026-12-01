@@ -2,9 +2,10 @@
 
 ## JDK tools are missing
 
-Run `mvn -version` to identify Maven's Java runtime. Use a full JDK containing
-`jdeps`, `jlink`, and `jmods`; a JRE alone is not sufficient. If the plugin is
-configured to use a different JDK, check that its home points to the JDK root.
+Run `mvn -version` to check for Maven 3.9.9 or later and identify Maven's Java
+runtime. Use a full JDK containing `jdeps`, `jlink`, and `jmods`; a JRE alone
+is not sufficient. If the plugin is configured to use a different JDK, check
+that its home points to the JDK root.
 
 ## Artifact or dependencies cannot be analyzed
 
@@ -15,6 +16,14 @@ The selected JDK must also be able to analyze the application's class-file
 version.
 Suppressing missing-dependency errors can hide necessary modules and lead to a
 broken runtime; prefer resolving the underlying issue.
+
+## Argument-file encoding errors
+
+The plugin invokes `jdeps` through the selected JDK's Java launcher using an
+argument file. That file uses Maven's native encoding; arguments containing
+characters it cannot encode are rejected rather than silently altered. If a
+path triggers an encoding error, use a path representable in that encoding, or
+configure a compatible system locale before starting Maven and the JDK tools.
 
 ## Output directory cannot be replaced
 

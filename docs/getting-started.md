@@ -2,10 +2,11 @@
 
 ## Prerequisites
 
-Use Maven on Java 17 or later and a full local JDK 17 or later containing
-`jdeps`, `jlink`, and `jmods`. Check `mvn -version` and `java -version`. The
-JDK used to generate the runtime must match the target operating system,
-architecture and C library/ABI; see [how it works](how-it-works.md).
+Use Maven 3.9.9 or later on Java 17 or later, and a full local JDK 17 or later
+containing `jdeps`, `jlink`, and `jmods`. Check `mvn -version` and
+`java -version`. The JDK used to generate the runtime must match the target
+operating system, architecture and C library/ABI; see
+[how it works](how-it-works.md).
 
 The current coordinates are
 `org.openjproxy:slim-jre-maven-plugin:0.1.0-SNAPSHOT`. A snapshot is not

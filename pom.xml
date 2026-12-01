@@ -16,6 +16,7 @@
     <developerConnection>scm:git:ssh://git@github.com/Open-J-Proxy/slim-jre-maven-plugin.git</developerConnection>
     <url>https://github.com/Open-J-Proxy/slim-jre-maven-plugin</url>
   </scm>
+  <issueManagement><system>GitHub Issues</system><url>https://github.com/Open-J-Proxy/slim-jre-maven-plugin/issues</url></issueManagement>
   <properties>
     <maven.compiler.release>17</maven.compiler.release>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>

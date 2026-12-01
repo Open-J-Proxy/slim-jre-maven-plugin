@@ -10,9 +10,9 @@ Please report security vulnerabilities privately as described in
 
 ## Development
 
-Use a full JDK, not a JRE: the plugin invokes JDK tools. Maven itself must run
-on Java 17 or later. Check your environment with `java -version` and
-`mvn -version`, then run:
+Use a full JDK, not a JRE: the plugin invokes JDK tools. Use Maven 3.9.9 or
+later, running on Java 17 or later. Check your environment with `java -version`
+and `mvn -version`, then run:
 
 ```sh
 mvn verify

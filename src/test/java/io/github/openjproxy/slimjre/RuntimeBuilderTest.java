@@ -72,7 +72,8 @@ class RuntimeBuilderTest {
         Files.delete(c.output().resolve("important"));
         Files.delete(c.output());
         builder(c).run("build");
-        assertTrue(Files.isRegularFile(c.output().resolve("bin/java")));
+        assertTrue(Files.isRegularFile(c.output().resolve("bin").resolve(
+                System.getProperty("os.name").toLowerCase(java.util.Locale.ROOT).contains("windows") ? "java.exe" : "java")));
         builder(c).run("validate");
         builder(c).run("build");
         assertTrue(Files.readString(c.jsonReport()).contains("\"cacheHit\": true"));
@@ -148,15 +149,52 @@ class RuntimeBuilderTest {
         assertTrue(Files.readString(base.report()).contains("java.net.http"));
     }
 
-    @Test void reportsCannotOverwriteAliasedInputs() throws Exception {
+    @Test void argumentFileHandlesLongDependencyListsAndSpecialPaths() throws Exception {
+        Path dependency = root.resolve("dependency.jar");
+        try (JarOutputStream out = new JarOutputStream(Files.newOutputStream(dependency))) {
+            entry(out, "Hello.class", Files.readAllBytes(root.resolve("Hello.class")));
+        }
+        Path longPath = root.resolve("dependencies with spaces");
+        Files.createDirectories(longPath);
+        List<java.io.File> dependencies = new ArrayList<>();
+        for (int i = 0; i < 200; i++) {
+            Path file = longPath.resolve(String.format("dependency-%03d-%s.jar", i, "x".repeat(75)));
+            Files.copy(dependency, file);
+            dependencies.add(file.toFile());
+        }
+        RuntimeBuilder.Config c = config(Path.of(System.getProperty("java.home")), List.of(), List.of(), false, false, 2);
+        String accent = java.nio.charset.Charset.forName(System.getProperty("native.encoding",
+                java.nio.charset.Charset.defaultCharset().name())).newEncoder().canEncode("é") ? " café" : "";
+        Path special = root.resolve(System.getProperty("os.name").toLowerCase(java.util.Locale.ROOT).contains("windows")
+                ? "application with spaces" + accent + ".jar" : "application with \\ and \" quote" + accent + ".jar");
+        Files.copy(jar, special);
+        RuntimeBuilder.Config longConfig = new RuntimeBuilder.Config(special, c.jdkHome(), c.output(), c.report(), c.jsonReport(),
+                c.buildDirectory(), dependencies, c.add(), c.exclude(), c.ignoreMissing(), c.timeout(), c.cache(), c.validate(),
+                c.compression(), c.stripDebug(), c.excludeManPages(), c.excludeHeaderFiles(), c.bindServices(),
+                c.validateApplication(), c.applicationArguments(), c.applicationEnvironment());
+        assertTrue(dependencies.stream().mapToInt(f -> f.toString().length() + 1).sum() > 32767);
+        builder(longConfig).run("analyse");
+        assertTrue(Files.readString(c.report()).contains("java.sql"));
+    }
+
+    @Test void reportsCannotOverwriteSymlinkedInputs() throws Exception {
         RuntimeBuilder.Config c = config(Path.of(System.getProperty("java.home")), List.of(), List.of(), false, false, 2);
         Path link = root.resolve("report-link");
-        Files.createSymbolicLink(link, jar);
+        try {
+            Files.createSymbolicLink(link, jar);
+        } catch (IOException | UnsupportedOperationException | SecurityException e) {
+            org.junit.jupiter.api.Assumptions.abort("Symbolic links unavailable: " + e);
+        }
         RuntimeBuilder.Config alias = withReport(c, link);
         assertThrows(IOException.class, () -> builder(alias).run("analyse"));
-        Files.delete(link);
+        assertTrue(Files.size(jar) > 0);
+    }
+
+    @Test void reportsCannotOverwriteHardLinkedInputs() throws Exception {
+        RuntimeBuilder.Config c = config(Path.of(System.getProperty("java.home")), List.of(), List.of(), false, false, 2);
+        Path link = root.resolve("report-link");
         Files.createLink(link, jar);
-        assertThrows(IOException.class, () -> builder(alias).run("analyse"));
+        assertThrows(IOException.class, () -> builder(withReport(c, link)).run("analyse"));
         assertTrue(Files.size(jar) > 0);
     }
 

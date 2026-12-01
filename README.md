@@ -8,7 +8,7 @@ actual application; see [limitations](docs/how-it-works.md).
 
 ## Requirements
 
-- Maven running on Java 17 or later.
+- Maven 3.9.9 or later, running on Java 17 or later.
 - A local full JDK 17 or later, including `jdeps`, `jlink`, and `jmods`.
 - A built application artifact and its runtime dependencies.
 
