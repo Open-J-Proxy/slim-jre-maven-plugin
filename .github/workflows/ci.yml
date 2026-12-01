@@ -1,0 +1,82 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        java: ['17', '21', '25']
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6.3.0
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.java }}
+          java-package: ${{ matrix.java == '25' && 'jdk+jmods' || 'jdk' }}
+          cache: maven
+      - name: Verify and install plugin
+        run: mvn --batch-mode --no-transfer-progress install
+      - name: Generate a runtime and reports
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(mvn --batch-mode --no-transfer-progress -q -DforceStdout help:evaluate -Dexpression=project.version)"
+          mvn --batch-mode --no-transfer-progress "org.openjproxy:slim-jre-maven-plugin:${version}:build" -Dslimjre.failOnMissingDependencies=false
+      - name: Upload test and runtime reports
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: reports-${{ matrix.os }}-java-${{ matrix.java }}
+          path: |
+            **/target/surefire-reports/**
+            **/target/failsafe-reports/**
+            **/target/slim-jre-report.txt
+            **/target/slim-jre-report.json
+          if-no-files-found: warn
+
+  static-analysis:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+      - name: Run SpotBugs
+        run: mvn --batch-mode --no-transfer-progress -DskipTests package com.github.spotbugs:spotbugs-maven-plugin:4.10.5.0:check
+      - name: Upload SpotBugs report
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: spotbugs-report
+          path: target/spotbugsXml.xml
+          if-no-files-found: warn
+
+  dependency-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Scan Maven dependencies
+        uses: google/osv-scanner-action/osv-scanner-action@v2.7.1
+        with:
+          scan-args: |-
+            --recursive
+            ./

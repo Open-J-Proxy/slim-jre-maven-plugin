@@ -1,0 +1,74 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Check release tag and project version
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          maven_version="$(mvn --version)"
+          if [[ "$maven_version" != "Apache Maven 3."* ]]; then
+            echo "::error::Publishing requires Maven 3; Maven 4 can silently skip Central publication."
+            exit 1
+          fi
+          version="$(mvn --batch-mode --no-transfer-progress -q -DforceStdout help:evaluate -Dexpression=project.version)"
+          if [[ ! "$version" =~ ^[0-9]+(\.[0-9]+){2}([.-][A-Za-z0-9]+)*$ ]] \
+            || [[ "${version^^}" == *SNAPSHOT* ]] \
+            || [[ "$RELEASE_TAG" != "v$version" ]]; then
+            echo "::error::Release tag must be v followed by the non-SNAPSHOT project version (found tag '$RELEASE_TAG', version '$version')."
+            exit 1
+          fi
+      - name: Configure Maven Central credentials and signing
+        uses: actions/setup-java@v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+          server-id: central
+          server-username-env-var: CENTRAL_USERNAME
+          server-password-env-var: CENTRAL_TOKEN
+          gpg-private-key: ${{ secrets.GPG_PRIVATE_KEY }}
+          gpg-passphrase-env-var: GPG_PASSPHRASE
+      - name: Publish to Maven Central
+        env:
+          CENTRAL_USERNAME: ${{ secrets.CENTRAL_USERNAME }}
+          CENTRAL_TOKEN: ${{ secrets.CENTRAL_TOKEN }}
+          GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
+        run: >-
+          mvn --batch-mode --no-transfer-progress -Prelease
+          -Dcentral.autoPublish=true -Dcentral.waitUntil=published
+          -DfailOnBuildFailure=true deploy
+
+  github-release:
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: gh release create "$RELEASE_TAG" --verify-tag --generate-notes
