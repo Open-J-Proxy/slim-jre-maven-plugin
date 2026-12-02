@@ -243,7 +243,15 @@ class ImageBuilderTest {
         }
         byte[] original = Files.readAllBytes(artifact);
         var config = config(List.of("java.desktop"));
+        Path unrelated = root.resolve("unrelated-input");
+        Files.writeString(unrelated, "preserve shared inode");
+        Path images = Files.createDirectories(root.resolve("slim-jre-images"));
+        Files.createLink(images.resolve("slim.tar"), unrelated);
+        Files.createLink(images.resolve("full.tar"), unrelated);
         new ImageBuilder(config, settings("example:1.0"), new SystemStreamLog()).build(ImageBuilder.Target.TAR);
+        assertEquals("preserve shared inode", Files.readString(unrelated));
+        assertFalse(Files.isSameFile(images.resolve("slim.tar"), unrelated));
+        assertFalse(Files.isSameFile(images.resolve("full.tar"), unrelated));
         var full = ImageBuilder.fullConfig(config);
         assertFalse(modules(config.output()).contains("java.sql"));
         assertFalse(modules(config.output()).contains("java.desktop"));

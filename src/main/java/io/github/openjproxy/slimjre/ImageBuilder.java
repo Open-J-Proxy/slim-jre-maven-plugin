@@ -15,8 +15,10 @@ import com.google.cloud.tools.jib.frontend.CredentialRetrieverFactory;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -28,6 +30,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.UUID;
 import java.util.jar.JarFile;
 import org.apache.maven.plugin.logging.Log;
 
@@ -71,16 +74,30 @@ final class ImageBuilder {
             String variant = i == 0 ? "slim" : "full";
             new RuntimeBuilder(config, log).run("build");
             JibContainerBuilder builder = container(config.output(), application, entrypoint, platform);
-            Containerizer containerizer = switch (target) {
-                case REGISTRY -> Containerizer.to(registry(names.get(i)));
-                case DOCKER -> Containerizer.to(DockerDaemonImage.named(names.get(i)));
-                case TAR -> Containerizer.to(TarImage.at(imageDirectory.resolve(variant + ".tar")).named(names.get(i)));
-            };
-            builder.containerize(containerizer
-                    .setBaseImageLayersCache(imageDirectory.resolve("base-cache"))
-                    .setApplicationLayersCache(imageDirectory.resolve("application-cache"))
-                    .setOfflineMode(settings.offline)
-                    .setToolName("slim-jre-maven-plugin"));
+            Path stagedTar = imageDirectory.resolve("." + variant + "-" + UUID.randomUUID() + ".tar");
+            try {
+                if (target == Target.TAR) Files.createFile(stagedTar);
+                Containerizer containerizer = switch (target) {
+                    case REGISTRY -> Containerizer.to(registry(names.get(i)));
+                    case DOCKER -> Containerizer.to(DockerDaemonImage.named(names.get(i)));
+                    case TAR -> Containerizer.to(TarImage.at(stagedTar).named(names.get(i)));
+                };
+                builder.containerize(containerizer
+                        .setBaseImageLayersCache(imageDirectory.resolve("base-cache"))
+                        .setApplicationLayersCache(imageDirectory.resolve("application-cache"))
+                        .setOfflineMode(settings.offline)
+                        .setToolName("slim-jre-maven-plugin"));
+                if (target == Target.TAR) {
+                    Path destination = imageDirectory.resolve(variant + ".tar");
+                    try {
+                        Files.move(stagedTar, destination, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+                    } catch (AtomicMoveNotSupportedException e) {
+                        Files.move(stagedTar, destination, StandardCopyOption.REPLACE_EXISTING);
+                    }
+                }
+            } finally {
+                if (target == Target.TAR) Files.deleteIfExists(stagedTar);
+            }
             log.info("Built " + variant + " image: " + names.get(i).toStringWithQualifier()
                     + (target == Target.TAR ? " (" + imageDirectory.resolve(variant + ".tar") + ")" : ""));
         }
