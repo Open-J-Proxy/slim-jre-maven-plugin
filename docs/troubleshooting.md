@@ -46,5 +46,22 @@ system resources are available. See [how it works](how-it-works.md).
 
 Check the executable path and permissions, the application JAR and entrypoint,
 and base-image compatibility. Building an image successfully does not mean the
-application was tested in it. The [Docker](docker.md) and [Jib](jib.md)
-examples are illustrative, not verified integrations.
+application was tested in it. Test the final image using your actual application
+configuration; see [Docker](docker.md) and [Jib-style goals](jib.md).
+
+Container goals require a Linux JDK on a supported Linux host architecture.
+An ELF/platform error means the selected JDK cannot be packaged for that
+container platform. A missing native-library or libc-version error at startup
+requires a compatible base/JDK combination, not merely more JDK modules.
+
+If registry publication fails, check `slimjre.to.image`, registry permissions,
+Docker credential configuration/helpers and network access. The two
+publications are separate: the slim image may already exist if the full image
+fails to publish. For local work, use `dockerBuild` with a running Docker
+daemon, or `buildTar` without a daemon.
+
+## Existing build goal now requests an image destination
+
+`build` now publishes paired container images, like Jib's registry goal. For the
+old runtime-directory-only behavior, replace `slim-jre:build` with
+`slim-jre:runtime`. For paired local images, use `slim-jre:dockerBuild`.

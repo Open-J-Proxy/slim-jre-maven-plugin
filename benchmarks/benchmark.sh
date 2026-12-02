@@ -90,6 +90,7 @@ cat > "$WORK/app/pom.xml" <<'XML'
           <jdkHome>${env.JAVA_HOME}</jdkHome>
           <artifact>${project.build.directory}/benchmark-app-1.0.jar</artifact>
           <cacheEnabled>true</cacheEnabled>
+          <failOnMissingDependencies>true</failOnMissingDependencies>
           <compression>0</compression>
         </configuration>
       </plugin>
@@ -113,7 +114,7 @@ elapsed_ms() {
 
 echo "Building slim runtime..."
 start=$(date +%s%N)
-mvn -B -ntp -Dmaven.repo.local="$OUT/maven-repository" -f "$WORK/app/pom.xml" org.openjproxy:slim-jre-maven-plugin:0.1.0-SNAPSHOT:build >"$OUT/slim-build.log" 2>&1 || {
+mvn -B -ntp -Dmaven.repo.local="$OUT/maven-repository" -f "$WORK/app/pom.xml" org.openjproxy:slim-jre-maven-plugin:0.1.0-SNAPSHOT:runtime >"$OUT/slim-build.log" 2>&1 || {
   cat "$OUT/slim-build.log" >&2
   exit 1
 }
@@ -121,7 +122,7 @@ slim_ms=$(elapsed_ms "$start")
 
 echo "Repeating the plugin invocation with its cache enabled..."
 start=$(date +%s%N)
-mvn -B -ntp -Dmaven.repo.local="$OUT/maven-repository" -f "$WORK/app/pom.xml" org.openjproxy:slim-jre-maven-plugin:0.1.0-SNAPSHOT:build >"$OUT/slim-cached.log" 2>&1 || {
+mvn -B -ntp -Dmaven.repo.local="$OUT/maven-repository" -f "$WORK/app/pom.xml" org.openjproxy:slim-jre-maven-plugin:0.1.0-SNAPSHOT:runtime >"$OUT/slim-cached.log" 2>&1 || {
   cat "$OUT/slim-cached.log" >&2
   exit 1
 }

@@ -11,12 +11,18 @@ class PluginConfigurationTest {
         try (var in = getClass().getResourceAsStream("/META-INF/maven/plugin.xml")) {
             assertNotNull(in);
             String descriptor = new String(in.readAllBytes(), StandardCharsets.UTF_8);
-            for (String goal : new String[]{"analyse", "build", "validate"}) {
+            for (String goal : new String[]{"analyse", "build", "dockerBuild", "buildTar", "runtime", "validate"}) {
                 var mojo = Pattern.compile("<mojo>\\s*<goal>" + goal + "</goal>.*?</mojo>", Pattern.DOTALL)
                         .matcher(descriptor);
                 assertTrue(mojo.find(), goal);
                 assertTrue(mojo.group().contains("<failOnMissingDependencies implementation=\"boolean\" default-value=\"false\">"
                         + "${slimjre.failOnMissingDependencies}</failOnMissingDependencies>"), goal);
+                if (java.util.List.of("build", "dockerBuild", "buildTar").contains(goal)) {
+                    assertFalse(mojo.group().contains("<executePhase>"), goal);
+                    assertTrue(mojo.group().contains("<phase>package</phase>"), goal);
+                    assertTrue(mojo.group().contains("gcr.io/distroless/cc-debian12:nonroot"), goal);
+                    assertTrue(mojo.group().contains("65532:65532"), goal);
+                }
             }
         }
     }

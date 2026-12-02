@@ -65,29 +65,7 @@ final class RuntimeBuilder {
     }
 
     void run(String goal) throws Exception {
-        if (c.timeout <= 0 || c.compression < 0 || c.compression > 2) {
-            throw new IllegalArgumentException("timeoutSeconds must be positive and compression must be 0, 1, or 2");
-        }
-        if (!goal.equals("validate") && !Files.isRegularFile(artifact)) throw new IOException("Application artifact not found: " + artifact);
-        if (!goal.equals("validate") && !Files.isDirectory(jdk.resolve("jmods"))) throw new IOException("JDK jmods directory not found: " + jdk);
-        if (output.getParent() == null || output.equals(build) || build.startsWith(output)
-                || artifact.startsWith(output) || jdk.startsWith(output) || report.startsWith(output)
-                || jsonReport.startsWith(output) || report.equals(jsonReport)
-                || report.equals(artifact) || jsonReport.equals(artifact)
-                || report.startsWith(jdk) || jsonReport.startsWith(jdk)
-                ) {
-            throw new IOException("Unsafe output directory: " + output);
-        }
-        if (Files.isSymbolicLink(c.output.toAbsolutePath().normalize())) throw new IOException("Output directory must not be a symbolic link");
-        for (File file : c.dependencies) {
-            Path dependency = canonical(file.toPath());
-            if (dependency.startsWith(output) || sameFile(dependency, report) || sameFile(dependency, jsonReport)) {
-                throw new IOException("Output or report overlaps a dependency: " + dependency);
-            }
-        }
-        if (sameFile(report, jsonReport)) throw new IOException("Text and JSON reports overlap");
-        checkReport(report);
-        checkReport(jsonReport);
+        validateConfiguration(goal);
         Set<String> add = modules(c.add);
         Set<String> exclude = modules(c.exclude);
         Files.createDirectories(build);
@@ -104,6 +82,38 @@ final class RuntimeBuilder {
                 } else execute(goal.equals("build"), add, exclude);
             }
         }
+    }
+
+    void validateConfiguration(String goal) throws IOException {
+        if (c.timeout <= 0 || c.compression < 0 || c.compression > 2) {
+            throw new IllegalArgumentException("timeoutSeconds must be positive and compression must be 0, 1, or 2");
+        }
+        if (!goal.equals("validate") && !Files.isRegularFile(artifact)) throw new IOException("Application artifact not found: " + artifact);
+        if (!goal.equals("validate") && !Files.isDirectory(jdk.resolve("jmods"))) throw new IOException("JDK jmods directory not found: " + jdk);
+        if (output.getParent() == null || output.equals(build) || build.startsWith(output)
+                || artifact.startsWith(output) || jdk.startsWith(output) || report.startsWith(output)
+                || jsonReport.startsWith(output) || report.equals(jsonReport)
+                || report.equals(artifact) || jsonReport.equals(artifact)
+                || report.startsWith(jdk) || jsonReport.startsWith(jdk)
+                ) {
+            throw new IOException("Unsafe output directory: " + output);
+        }
+        if (Files.isSymbolicLink(c.output.toAbsolutePath().normalize())) throw new IOException("Output directory must not be a symbolic link");
+        if (goal.equals("build") && Files.exists(output, LinkOption.NOFOLLOW_LINKS)
+                && !Files.isRegularFile(output.resolve(".slim-jre-cache"))) {
+            throw new IOException("Refusing to replace unmarked output directory: " + output);
+        }
+        for (File file : c.dependencies) {
+            Path dependency = canonical(file.toPath());
+            if (dependency.startsWith(output) || sameFile(dependency, report) || sameFile(dependency, jsonReport)) {
+                throw new IOException("Output or report overlaps a dependency: " + dependency);
+            }
+        }
+        if (sameFile(report, jsonReport)) throw new IOException("Text and JSON reports overlap");
+        checkReport(report);
+        checkReport(jsonReport);
+        modules(c.add);
+        modules(c.exclude);
     }
 
     private void execute(boolean generate, Set<String> add, Set<String> exclude) throws Exception {
@@ -352,7 +362,7 @@ final class RuntimeBuilder {
             return HexFormat.of().formatHex(digest.digest());
         }
 
-        private static Path canonical(Path path) throws IOException {
+        static Path canonical(Path path) throws IOException {
             Path absolute = path.toAbsolutePath().normalize();
             Path parent = absolute;
             while (parent != null && !Files.exists(parent)) parent = parent.getParent();

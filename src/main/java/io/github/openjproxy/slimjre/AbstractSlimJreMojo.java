@@ -107,35 +107,38 @@ public abstract class AbstractSlimJreMojo extends AbstractMojo {
 
     protected void run(String goal) throws MojoExecutionException {
         try {
-            List<File> dependencies = new ArrayList<>();
-            for (Artifact a : project.getArtifacts()) {
-                if (a.getFile() != null && a.getFile().isFile() && a.getFile().getName().endsWith(".jar")) {
-                    dependencies.add(a.getFile());
-                }
-            }
-            if (additionalDependenciesDirectory != null) {
-                if (!additionalDependenciesDirectory.isDirectory()) throw new IllegalArgumentException("Additional dependencies directory not found: " + additionalDependenciesDirectory);
-                try (var paths = java.nio.file.Files.list(additionalDependenciesDirectory.toPath())) {
-                    for (var path : paths.filter(p -> java.nio.file.Files.isRegularFile(p) && p.toString().endsWith(".jar")).sorted().toList()) dependencies.add(path.toFile());
-                }
-            }
-            File selectedJdk = jdkHome;
-            if (selectedJdk == null) {
-                Toolchain toolchain = toolchainManager.getToolchainFromBuildContext("jdk", session);
-                if (toolchain != null) {
-                    String jlink = toolchain.findTool("jlink");
-                    if (jlink == null) throw new IllegalArgumentException("Selected JDK toolchain does not provide jlink");
-                    selectedJdk = new File(jlink).getAbsoluteFile().getParentFile().getParentFile();
-                } else selectedJdk = new File(System.getProperty("java.home"));
-            }
-            RuntimeBuilder.Config c = new RuntimeBuilder.Config(artifact.toPath(), selectedJdk.toPath(),
-                    outputDirectory.toPath(), reportFile.toPath(), jsonReportFile.toPath(), project.getBuild().getDirectory(),
-                    dependencies, additionalModules, excludedModules, !failOnMissingDependencies, timeoutSeconds,
-                    cacheEnabled, validate, compression, stripDebug, excludeManPages, excludeHeaderFiles,
-                    bindServices, validateApplication, applicationArguments, applicationEnvironment);
-            new RuntimeBuilder(c, getLog()).run(goal);
+            new RuntimeBuilder(runtimeConfig(), getLog()).run(goal);
         } catch (Exception e) {
             throw new MojoExecutionException("Slim JRE: " + e.getMessage(), e);
         }
+    }
+
+    protected RuntimeBuilder.Config runtimeConfig() throws Exception {
+        List<File> dependencies = new ArrayList<>();
+        for (Artifact a : project.getArtifacts()) {
+            if (a.getFile() != null && a.getFile().isFile() && a.getFile().getName().endsWith(".jar")) {
+                dependencies.add(a.getFile());
+            }
+        }
+        if (additionalDependenciesDirectory != null) {
+            if (!additionalDependenciesDirectory.isDirectory()) throw new IllegalArgumentException("Additional dependencies directory not found: " + additionalDependenciesDirectory);
+            try (var paths = java.nio.file.Files.list(additionalDependenciesDirectory.toPath())) {
+                for (var path : paths.filter(p -> java.nio.file.Files.isRegularFile(p) && p.toString().endsWith(".jar")).sorted().toList()) dependencies.add(path.toFile());
+            }
+        }
+        File selectedJdk = jdkHome;
+        if (selectedJdk == null) {
+            Toolchain toolchain = toolchainManager == null ? null : toolchainManager.getToolchainFromBuildContext("jdk", session);
+            if (toolchain != null) {
+                String jlink = toolchain.findTool("jlink");
+                if (jlink == null) throw new IllegalArgumentException("Selected JDK toolchain does not provide jlink");
+                selectedJdk = new File(jlink).getAbsoluteFile().getParentFile().getParentFile();
+            } else selectedJdk = new File(System.getProperty("java.home"));
+        }
+        return new RuntimeBuilder.Config(artifact.toPath(), selectedJdk.toPath(),
+                outputDirectory.toPath(), reportFile.toPath(), jsonReportFile.toPath(), project.getBuild().getDirectory(),
+                dependencies, additionalModules, excludedModules, !failOnMissingDependencies, timeoutSeconds,
+                cacheEnabled, validate, compression, stripDebug, excludeManPages, excludeHeaderFiles,
+                bindServices, validateApplication, applicationArguments, applicationEnvironment);
     }
 }

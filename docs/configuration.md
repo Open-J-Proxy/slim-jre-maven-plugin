@@ -19,13 +19,19 @@ example, modules used dynamically can be added explicitly:
 ## Goals
 
 - `analyse`: analyze inputs and report modules without creating a runtime.
-- `build`: analyze inputs and generate the runtime.
+- `runtime`: analyze inputs and generate only the slim runtime directory.
+- `build`: generate both runtimes and publish `-slim` and `-full` images to a registry.
+- `dockerBuild`: generate both runtimes and load both images into a local Docker daemon.
+- `buildTar`: generate both runtimes and write two container image tar archives.
 - `validate`: validate an existing runtime.
 - `help`: show plugin help.
 
-The `analyse` and `build` goals have a default lifecycle phase of `package`
-when bound in an execution. Ensure the application artifact exists before
-either runs, including when another plugin repackages it.
+Ensure the application artifact exists before analysis or image generation,
+including when another plugin repackages it. One invocation such as
+`mvn package slim-jre:dockerBuild` packages and builds both images. Bind a
+container goal to `package` to run it automatically; see
+[getting started](getting-started.md). `build` no longer means runtime-only
+generation; migrate existing runtime-only invocations to `runtime`.
 
 ## Parameters
 
@@ -37,7 +43,7 @@ either runs, including when another plugin repackages it.
 | `reportFile` | `${project.build.directory}/slim-jre-report.txt` | Text report location. |
 | `jsonReportFile` | `${project.build.directory}/slim-jre-report.json` | JSON report location. |
 | `additionalModules` | empty | JDK modules to add. |
-| `excludedModules` | empty | Modules that must not occur in the image. |
+| `excludedModules` | empty | Modules that must not occur in the slim runtime. The full runtime includes all available modules. |
 | `additionalDependenciesDirectory` | unset | Directory of additional dependency JARs. |
 | `failOnMissingDependencies` | `false` | Opt in to failing on unresolved dependencies rather than ignoring them. |
 | `timeoutSeconds` | `120` | Timeout per external process, in seconds. |
@@ -67,6 +73,27 @@ diagnostic included in the log and reports. Warnings remain visible; ignoring
 missing dependencies cannot ensure the resulting module list is complete.
 Cache reuse is bypassed in this mode so the diagnostic runs again. Enable
 strict checking with `-Dslimjre.failOnMissingDependencies=true`.
+
+## Container parameters
+
+The following apply to `build`, `dockerBuild`, and `buildTar`:
+
+| Parameter | Property | Default / purpose |
+| --- | --- | --- |
+| `toImage` | `slimjre.to.image` | Required for registry publication; otherwise `${project.artifactId}:${project.version}`. Output tags receive `-slim` and `-full`. |
+| `fromImage` | `slimjre.from.image` | `gcr.io/distroless/cc-debian12:nonroot`; common non-Java Linux base for both images. |
+| `mainClass` | `slimjre.mainClass` | Manifest `Main-Class`; set explicitly if the application has no executable manifest. |
+| `jvmFlags` | POM list | JVM arguments for the container launcher. |
+| `args` | POM list | Application arguments in the container. |
+| `environment` | POM map | Container environment; do not embed secrets. |
+| `user` | `slimjre.user` | `65532:65532`; non-root user and group. |
+
+Container `args`/`environment` are distinct from
+`applicationArguments`/`applicationEnvironment`, which only apply to opt-in
+local application validation. Container goals package but do not execute the
+application during image assembly unless local application validation is
+explicitly enabled. See [container usage](docker.md) for examples and platform
+requirements.
 
 Check the report and test the complete application. Ignoring unresolved
 dependencies, excluding required modules or relying only on static analysis

@@ -12,6 +12,8 @@ flowchart LR
     D --> E[jlink]
     E --> F[Validate runtime]
     F --> G[Reports and cache]
+    G --> H[Jib Core image layers]
+    H --> I[Slim and full container images]
 ```
 
 Responsibilities are separated between Maven goals, artifact preparation,
@@ -31,5 +33,8 @@ Implementation order:
 
 The analysis goal must not create a runtime, and application execution must
 remain opt-in. Runtime publication must not expose a partially generated
-runtime to concurrent builds. Container examples must use a matching OS,
-architecture, and C library.
+runtime to concurrent builds. Container goals generate both a selected-module
+and an all-module runtime from the same JDK, then use Jib Core to layer the
+application and runtimes onto a common base. Container OS, architecture, and C
+library must match the generated runtimes. Registry, Docker-daemon, and tar
+targets share this pipeline; runtime-only goals do not contact registries.

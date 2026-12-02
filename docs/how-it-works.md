@@ -16,16 +16,32 @@ Original JARs and multi-release class implementations are unchanged. Only JDK
 modules are linked; this is not validation of the application's JPMS module
 graph. Requirements declared only in module descriptors, like dynamically
 loaded modules, may need `additionalModules`. Missing bytecode dependencies
-still fail analysis unless explicitly ignored.
+are reported and ignored by default; enable `failOnMissingDependencies` for
+strict checking.
 
 The `analyse` goal writes text and JSON reports without creating a runtime.
-The `build` goal adds explicitly configured modules to the detected set, runs
+The `runtime` goal adds explicitly configured modules to the detected set, runs
 `jlink`, and normally checks the image by running `java --list-modules`.
 Excluded modules are checked against the selected and linked modules. Matching
 cached images can be reused after integrity and launcher checks. Cache reuse is
 bypassed when missing dependencies are ignored, so diagnostics are repeated.
 `validate` checks an existing image; it does not by itself exercise the
 application.
+
+The container goals (`build`, `dockerBuild`, and `buildTar`) generate this slim
+runtime and a full runtime containing all modules supplied in the selected
+JDK's `jmods` directory. Jib Core assembles two images with the same application
+and base OS image, differing in runtime modules. The `-slim` and `-full` suffixes
+apply to container tags, not JAR filenames. Application classes and dependency
+JARs are not minimized, renamed, or rewritten. "Full" means the complete JDK
+module set, not a guarantee of application correctness or the inclusion of
+arbitrary third-party libraries.
+
+Container generation is Linux-only and uses locally generated runtimes; it does
+not cross-compile JDK native code. Registry and tar builds do not need a Docker
+daemon, but pulling the base image requires network access. The Docker goal
+additionally requires a running local daemon. Publishing two images is not
+atomic: if the second publication fails, the first may already be available.
 
 Application execution is opt-in. When enabled, validation runs the generated
 Java executable with `-jar` and the configured application arguments and

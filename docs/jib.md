@@ -1,55 +1,28 @@
-# Jib
+# Jib-style image building
 
-This is an illustrative configuration fragment, not a tested integration or
-a complete plugin declaration. Generate the runtime and application artifact
-before invoking Jib. Select a compatible `from.image`, configure the target
-image and Jib version separately, and ensure the runtime and JAR exist. The
-fragment assumes an executable, self-contained JAR at
-`target/${project.build.finalName}.jar`.
+The plugin uses **Jib Core** internally; a separate Jib Maven plugin execution,
+Dockerfile, or manual runtime-copy step is not required.
 
-The runtime's operating system, CPU architecture and C library/ABI must match
-the image. In particular, a glibc runtime is not generally suitable for
-Alpine/musl. Native application dependencies and system resources must also be
-compatible. Test the final image with the actual application.
+| Goal | Destination | Docker daemon |
+| --- | --- | --- |
+| `slim-jre:build` | Registry, both tags | Not required |
+| `slim-jre:dockerBuild` | Local Docker, both tags | Required |
+| `slim-jre:buildTar` | Two image tar archives | Not required |
 
-```xml
-<configuration>
-  <extraDirectories>
-    <paths>
-      <path>
-        <from>${project.build.directory}/slim-jre</from>
-        <into>/opt/slim-jre</into>
-      </path>
-      <path>
-        <from>${project.build.directory}</from>
-        <into>/app</into>
-        <includes>${project.build.finalName}.jar</includes>
-      </path>
-    </paths>
-    <permissions>
-      <permission>
-        <file>/opt/slim-jre/bin/*</file>
-        <mode>755</mode>
-      </permission>
-      <permission>
-        <file>/opt/slim-jre/lib/jspawnhelper</file>
-        <mode>755</mode>
-      </permission>
-    </permissions>
-  </extraDirectories>
-  <container>
-    <entrypoint>
-      <arg>/opt/slim-jre/bin/java</arg>
-      <arg>-jar</arg>
-      <arg>/app/${project.build.finalName}.jar</arg>
-    </entrypoint>
-  </container>
-</configuration>
-```
+Use the goal in the same Maven invocation that packages the application,
+for example `mvn package slim-jre:dockerBuild`. Each goal includes analysis
+and runtime generation. To run during `mvn package` without naming another
+goal, configure a [lifecycle execution](getting-started.md).
 
-Review the runtime for other files that need executable permissions or special
-handling and verify that the final image preserves the required files and
-links. An explicit Jib entrypoint replaces its generated entrypoint; adjust it
-for your application and JVM arguments. See the
-[Jib Maven plugin documentation](https://github.com/GoogleContainerTools/jib/blob/master/jib-maven-plugin/README.md)
-for `extraDirectories`, permissions, and entrypoint semantics.
+Goal names and target semantics mirror Jib, but this is not a drop-in
+implementation of every Jib option. The distinguishing behavior is automatic
+generation of **two runtimes and two images**. Configuration uses this plugin's
+parameters, not `jib.*` properties or Jib extension configuration.
+
+Unlike typical Jib configurations that take Java from the base image, this
+plugin links Java from the selected local JDK and uses a non-Java base for both
+variants. Container goals therefore currently require Linux; changing a base
+image cannot cross-compile a local macOS/Windows JDK or change its native ABI.
+
+For destinations, launch configuration and compatibility requirements, see
+[Docker and container images](docker.md) and [configuration](configuration.md).

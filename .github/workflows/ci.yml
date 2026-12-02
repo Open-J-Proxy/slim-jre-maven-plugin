@@ -34,7 +34,7 @@ jobs:
         run: |
           set -euo pipefail
           version="$(mvn --batch-mode --no-transfer-progress -q -DforceStdout help:evaluate -Dexpression=project.version)"
-          mvn --batch-mode --no-transfer-progress "org.openjproxy:slim-jre-maven-plugin:${version}:build" -Dslimjre.failOnMissingDependencies=false
+          mvn --batch-mode --no-transfer-progress "org.openjproxy:slim-jre-maven-plugin:${version}:runtime" -Dslimjre.failOnMissingDependencies=false
       - name: Upload test and runtime reports
         if: always()
         uses: actions/upload-artifact@v7.0.2

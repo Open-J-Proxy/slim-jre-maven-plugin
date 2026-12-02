@@ -1,7 +1,10 @@
 # Slim JRE Maven Plugin
 
-This Maven plugin uses the JDK's `jdeps` and `jlink` tools to analyze an
-application and build a custom Java runtime. Static analysis is best-effort:
+Build two runnable container images in one Maven invocation: a `-slim` image
+with a tailored Java runtime and a `-full` image with the selected JDK's complete
+module set. Image assembly uses Jib Core; no Dockerfile is required. The plugin
+uses the JDK's `jdeps` and `jlink` tools to generate the runtimes.
+Static analysis is best-effort:
 reflection, service loading, native code and other runtime behavior can require
 modules that are not detected. A generated runtime must be tested with the
 actual application; see [limitations](docs/how-it-works.md).
@@ -11,6 +14,8 @@ actual application; see [limitations](docs/how-it-works.md).
 - Maven 3.9.9 or later, running on Java 17 or later.
 - A local full JDK 17 or later, including `jdeps`, `jlink`, and `jmods`.
 - A built application artifact and its runtime dependencies.
+- For container goals, Linux and a Linux JDK matching the base image's CPU
+  architecture and C library/ABI. Docker is needed only for `dockerBuild`.
 
 The generated runtime is specific to the selected JDK's operating system,
 architecture and C library/ABI. In particular, do not mix glibc and musl
@@ -20,9 +25,41 @@ Linux runtimes. See the [Docker](docs/docker.md) and [Jib](docs/jib.md) guidance
 
 Use `org.openjproxy:slim-jre-maven-plugin:0.1.0-SNAPSHOT` in the application
 project. The snapshot may not be published: install it locally from source
-first if needed. After packaging the application JAR, use the `analyse` and
-`build` goals. See [getting started](docs/getting-started.md) for a complete
-example and [configuration](docs/configuration.md) for options.
+first if needed. Add the plugin to the application's POM:
+
+```xml
+<plugin>
+  <groupId>org.openjproxy</groupId>
+  <artifactId>slim-jre-maven-plugin</artifactId>
+  <version>0.1.0-SNAPSHOT</version>
+  <executions>
+    <execution>
+      <phase>package</phase>
+      <goals><goal>dockerBuild</goal></goals>
+    </execution>
+  </executions>
+</plugin>
+```
+
+For an executable application JAR, build both local Docker images with one
+command:
+
+```sh
+mvn package
+```
+
+Jib-style targets are `dockerBuild` (local Docker daemon), `build` (registry),
+and `buildTar` (two image tar archives). All three generate the runtimes
+automatically. Configure the image destination for registry builds; see
+[getting started](docs/getting-started.md) and
+[configuration](docs/configuration.md).
+
+**Migration:** `build` now creates container images. Use `runtime` for the
+previous runtime-directory-only behavior; `analyse` and `validate` remain
+available. Application JARs are unchanged—slim/full are container tag suffixes,
+not new JAR filenames. The execution above binds both-image generation to
+`package`; without that execution, invoke `mvn package slim-jre:dockerBuild`.
+See [getting started](docs/getting-started.md) for lifecycle ordering.
 
 ## Local benchmark
 
