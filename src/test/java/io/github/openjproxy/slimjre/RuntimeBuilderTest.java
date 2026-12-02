@@ -177,6 +177,82 @@ class RuntimeBuilderTest {
         assertTrue(Files.readString(c.report()).contains("java.sql"));
     }
 
+    @Test void analyzesExplicitModulesWithAutomaticDependenciesOnTheClasspath() throws Exception {
+        Path source = root.resolve("Metrics.java");
+        Files.writeString(source, "package q; public class Metrics { public java.net.http.HttpClient client; }");
+        Path metricsClasses = root.resolve("metrics");
+        assertEquals(0, ToolProvider.getSystemJavaCompiler().run(null, null, null,
+                "-d", metricsClasses.toString(), source.toString()));
+        Path metrics = root.resolve("metrics.jar");
+        try (JarOutputStream out = new JarOutputStream(Files.newOutputStream(metrics))) {
+            entry(out, "META-INF/MANIFEST.MF",
+                    "Manifest-Version: 1.0\nAutomatic-Module-Name: example.metrics\n\n".getBytes());
+            entry(out, "q/Metrics.class", Files.readAllBytes(metricsClasses.resolve("q/Metrics.class")));
+        }
+        Path descriptor = root.resolve("module-info.java");
+        Path exporterSource = root.resolve("Exporter.java");
+        Files.writeString(descriptor, "module example.exporter { requires example.metrics; exports p; }");
+        Files.writeString(exporterSource, "package p; public class Exporter { public q.Metrics metrics; }");
+        Path exporterClasses = root.resolve("exporter");
+        assertEquals(0, ToolProvider.getSystemJavaCompiler().run(null, null, null,
+                "--module-path", metrics.toString(), "-d", exporterClasses.toString(),
+                descriptor.toString(), exporterSource.toString()));
+        Files.writeString(exporterSource, "package p; public class Exporter { public q.Metrics metrics; "
+                + "public Object management() { return java.lang.management.ManagementFactory.getRuntimeMXBean(); } }");
+        Path versionedClasses = root.resolve("versioned");
+        assertEquals(0, ToolProvider.getSystemJavaCompiler().run(null, null, null,
+                "--class-path", metrics.toString(), "-d", versionedClasses.toString(), exporterSource.toString()));
+        Path exporter = root.resolve("exporter.jar");
+        byte[] metricsBytes = Files.readAllBytes(metrics);
+        for (boolean multiRelease : List.of(false, true)) {
+            try (JarOutputStream out = new JarOutputStream(Files.newOutputStream(exporter))) {
+                entry(out, "META-INF/MANIFEST.MF", "Manifest-Version: 1.0\nMulti-Release: true\n\n".getBytes());
+                entry(out, multiRelease ? "META-INF/versions/9/module-info.class" : "module-info.class",
+                        Files.readAllBytes(exporterClasses.resolve("module-info.class")));
+                entry(out, "p/Exporter.class", Files.readAllBytes(exporterClasses.resolve("p/Exporter.class")));
+                if (multiRelease) entry(out, "META-INF/versions/17/p/Exporter.class",
+                        Files.readAllBytes(versionedClasses.resolve("p/Exporter.class")));
+            }
+            byte[] exporterBytes = Files.readAllBytes(exporter);
+            for (boolean ignore : List.of(false, true)) {
+                RuntimeBuilder.Config c = config(Path.of(System.getProperty("java.home")), List.of(), List.of(), ignore, false, 2);
+                builder(withDependencies(c, List.of(exporter.toFile(), metrics.toFile()))).run("analyse");
+                assertTrue(Files.readString(c.report()).contains("java.net.http"));
+                assertEquals(multiRelease, Files.readString(c.jsonReport()).contains("java.management"));
+                assertFalse(Files.readString(c.jsonReport()).contains("example.exporter"));
+            }
+            assertArrayEquals(exporterBytes, Files.readAllBytes(exporter));
+            assertArrayEquals(metricsBytes, Files.readAllBytes(metrics));
+        }
+        RuntimeBuilder.Config base = config(Path.of(System.getProperty("java.home")), List.of(), List.of(), false, false, 2);
+        try (JarOutputStream out = new JarOutputStream(Files.newOutputStream(jar))) {
+            entry(out, "BOOT-INF/classes/Hello.class", Files.readAllBytes(root.resolve("Hello.class")));
+            entry(out, "BOOT-INF/classes/module-info.class", Files.readAllBytes(exporterClasses.resolve("module-info.class")));
+            entry(out, "BOOT-INF/lib/exporter.jar", Files.readAllBytes(exporter));
+            entry(out, "BOOT-INF/lib/metrics.jar", metricsBytes);
+        }
+        builder(base).run("analyse");
+        assertTrue(Files.readString(base.report()).contains("java.net.http"));
+        jar = exporter;
+        RuntimeBuilder.Config modularApp = config(base.jdkHome(), List.of(), List.of(), false, false, 2);
+        builder(withDependencies(modularApp, List.of(metrics.toFile()))).run("analyse");
+        assertTrue(Files.readString(base.report()).contains("java.net.http"));
+        builder(withDependencies(modularApp, List.of(metrics.toFile()))).run("build");
+        assertTrue(Files.readString(base.jsonReport()).contains("java.management"));
+        Exception missing = assertThrows(Exception.class, () -> builder(modularApp).run("analyse"));
+        assertTrue(missing.getMessage().contains("q.Metrics"), missing.getMessage());
+        try (var paths = Files.list(root)) {
+            assertFalse(paths.anyMatch(path -> path.getFileName().toString().startsWith("slim-jre-work-")));
+        }
+    }
+
+    private RuntimeBuilder.Config withDependencies(RuntimeBuilder.Config c, List<java.io.File> dependencies) {
+        return new RuntimeBuilder.Config(c.artifact(), c.jdkHome(), c.output(), c.report(), c.jsonReport(), c.buildDirectory(),
+                dependencies, c.add(), c.exclude(), c.ignoreMissing(), c.timeout(), c.cache(), c.validate(), c.compression(),
+                c.stripDebug(), c.excludeManPages(), c.excludeHeaderFiles(), c.bindServices(), c.validateApplication(),
+                c.applicationArguments(), c.applicationEnvironment());
+    }
+
     @Test void reportsCannotOverwriteSymlinkedInputs() throws Exception {
         RuntimeBuilder.Config c = config(Path.of(System.getProperty("java.home")), List.of(), List.of(), false, false, 2);
         Path link = root.resolve("report-link");

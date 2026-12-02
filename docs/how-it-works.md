@@ -8,6 +8,16 @@ Boot executable archives it extracts `BOOT-INF/classes` and nested JARs under
 `BOOT-INF/lib` for analysis. Other nested archive layouts are not generally
 covered by this handling.
 
+Analysis treats application and dependency classes as classpath inputs. For
+modular JARs, temporary analysis copies omit `module-info.class` (including
+multi-release descriptors), avoiding module-resolution errors when explicit
+modules depend on automatic modules such as OpenTelemetry SDK libraries.
+Original JARs and multi-release class implementations are unchanged. Only JDK
+modules are linked; this is not validation of the application's JPMS module
+graph. Requirements declared only in module descriptors, like dynamically
+loaded modules, may need `additionalModules`. Missing bytecode dependencies
+still fail analysis unless explicitly ignored.
+
 The `analyse` goal writes text and JSON reports without creating a runtime.
 The `build` goal adds explicitly configured modules to the detected set, runs
 `jlink`, and normally checks the image by running `java --list-modules`.

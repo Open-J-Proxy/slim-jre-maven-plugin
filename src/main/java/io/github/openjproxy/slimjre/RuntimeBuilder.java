@@ -27,6 +27,7 @@ import java.util.regex.Pattern;
 import java.util.stream.Stream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
+import java.util.zip.ZipOutputStream;
 import org.apache.maven.plugin.logging.Log;
 
 /** Performs bounded analysis and publishes only fully generated images. */
@@ -42,6 +43,7 @@ final class RuntimeBuilder {
     private static final int MAX_ENTRIES = 100_000;
     private static final int MAX_OUTPUT = 4 * 1024 * 1024;
     private static final Pattern MODULE = Pattern.compile("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)*");
+    private static final Pattern MODULE_DESCRIPTOR = Pattern.compile("(?:META-INF/versions/[0-9]+/)?module-info\\.class");
     private final Config c;
     private final Log log;
     private final Path output;
@@ -137,6 +139,18 @@ final class RuntimeBuilder {
                     writeReports("Cache hit\nJDK: " + version.trim() + "\nModules: " + markerLines.get(1)
                             + "\nRuntime: " + output + "\n", version.trim(), Set.of(markerLines.get(1).split(",")), true);
                     return;
+                }
+            }
+            Map<Path, Path> analysisCopies = new java.util.HashMap<>();
+            for (List<Path> paths : List.of(inputs, dependencies)) {
+                for (int i = 0; i < paths.size(); i++) {
+                    Path input = paths.get(i);
+                    Path copy = analysisCopies.get(input);
+                    if (copy == null) {
+                        copy = classpathInput(work, input);
+                        analysisCopies.put(input, copy);
+                    }
+                    paths.set(i, copy);
                 }
             }
             List<String> args = new ArrayList<>(List.of(tool("jdeps").toString(), "--multi-release",
@@ -235,6 +249,7 @@ final class RuntimeBuilder {
                 if (entry.isDirectory()) continue;
                 Path dest;
                 if (name.startsWith("BOOT-INF/classes/")) {
+                    if (MODULE_DESCRIPTOR.matcher(name.substring("BOOT-INF/classes/".length())).matches()) continue;
                     dest = classes.resolve(name.substring("BOOT-INF/classes/".length())).normalize();
                     if (!dest.startsWith(classes)) throw new IOException("Unsafe archive entry: " + name);
                 } else if (name.startsWith("BOOT-INF/lib/") && name.endsWith(".jar")) {
@@ -259,9 +274,39 @@ final class RuntimeBuilder {
         }
     }
 
+    private Path classpathInput(Path work, Path input) throws IOException {
+        if (Files.isDirectory(input)) return input;
+        try (ZipFile zip = new ZipFile(input.toFile())) {
+            if (zip.stream().noneMatch(entry -> MODULE_DESCRIPTOR.matcher(entry.getName()).matches())) return input;
+            if (zip.size() > MAX_ENTRIES) throw new IOException("Archive has too many entries: " + input);
+            // jdeps resolves descriptors in input JARs even when their dependencies are on the classpath.
+            Path copy = Files.createTempFile(work, "classpath-", ".jar");
+            try (ZipOutputStream out = new ZipOutputStream(Files.newOutputStream(copy))) {
+                long total = 0;
+                var entries = zip.entries();
+                byte[] buffer = new byte[16384];
+                while (entries.hasMoreElements()) {
+                    ZipEntry entry = entries.nextElement();
+                    if (MODULE_DESCRIPTOR.matcher(entry.getName()).matches()) continue;
+                    out.putNextEntry(new ZipEntry(entry.getName()));
+                    try (InputStream in = zip.getInputStream(entry)) {
+                        int n;
+                        while ((n = in.read(buffer)) != -1) {
+                            total += n;
+                            if (total > MAX_EXTRACTED) throw new IOException("Archive exceeds extraction limit: " + input);
+                            out.write(buffer, 0, n);
+                        }
+                    }
+                    out.closeEntry();
+                }
+            }
+            return copy;
+        }
+    }
+
     private String fingerprint(List<Path> inputs, List<Path> dependencies, Set<String> add, Set<String> exclude, int major) throws Exception {
         MessageDigest digest = MessageDigest.getInstance("SHA-256");
-        update(digest, "slim-jre-0.1.0:" + major + ":" + add + ":" + exclude + ":" + c.ignoreMissing + ":" + c.compression
+        update(digest, "slim-jre-0.1.0-classpath-v1:" + major + ":" + add + ":" + exclude + ":" + c.ignoreMissing + ":" + c.compression
                 + ":" + c.stripDebug + ":" + c.excludeManPages + ":" + c.excludeHeaderFiles + ":" + c.bindServices);
         hashFile(digest, artifact);
         for (Path dependency : dependencies) hashFile(digest, dependency);
