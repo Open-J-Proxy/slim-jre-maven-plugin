@@ -39,7 +39,7 @@ either runs, including when another plugin repackages it.
 | `additionalModules` | empty | JDK modules to add. |
 | `excludedModules` | empty | Modules that must not occur in the image. |
 | `additionalDependenciesDirectory` | unset | Directory of additional dependency JARs. |
-| `failOnMissingDependencies` | `true` | Fail on unresolved dependencies rather than ignoring them. |
+| `failOnMissingDependencies` | `false` | Opt in to failing on unresolved dependencies rather than ignoring them. |
 | `timeoutSeconds` | `120` | Timeout per external process, in seconds. |
 | `cacheEnabled` | `true` | Reuse a matching generated image when possible. |
 | `validate` | `true` | Validate the generated image. |
@@ -62,10 +62,11 @@ the process timeout. A server that keeps running normally times out.
 
 Compression levels map to `0`, `1`, and `2` on JDK 17, and to `zip-0`, `1`,
 and `zip-6` on JDK 21 and later; level `1` is deprecated by newer JDKs.
-Setting `failOnMissingDependencies` to `false` also runs a missing-dependency
-diagnostic and includes it in the log and reports, but cannot ensure the
-resulting module list is complete. Cache reuse is bypassed in this mode so the
-diagnostic runs again.
+By default, analysis uses `--ignore-missing-deps` and also runs a missing-dependency
+diagnostic included in the log and reports. Warnings remain visible; ignoring
+missing dependencies cannot ensure the resulting module list is complete.
+Cache reuse is bypassed in this mode so the diagnostic runs again. Enable
+strict checking with `-Dslimjre.failOnMissingDependencies=true`.
 
 Check the report and test the complete application. Ignoring unresolved
 dependencies, excluding required modules or relying only on static analysis

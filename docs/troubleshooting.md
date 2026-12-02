@@ -13,9 +13,11 @@ Build the application artifact before running a goal that analyzes it. Verify
 the configured artifact path and Maven dependency resolution. Examine the
 `jdeps` diagnostic for missing classes or unsupported archive layouts.
 The selected JDK must also be able to analyze the application's class-file
-version.
-Suppressing missing-dependency errors can hide necessary modules and lead to a
-broken runtime; prefer resolving the underlying issue.
+version. Missing dependencies are ignored by default, with diagnostics in the
+log and reports. Enable strict checking with
+`-Dslimjre.failOnMissingDependencies=true`. Ignoring missing-dependency errors
+can hide necessary modules and lead to a broken runtime; prefer resolving the
+underlying issue.
 
 ## Argument-file encoding errors
 

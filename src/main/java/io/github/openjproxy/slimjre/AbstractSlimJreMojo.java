@@ -44,8 +44,8 @@ public abstract class AbstractSlimJreMojo extends AbstractMojo {
     @Parameter
     protected List<String> excludedModules = new ArrayList<>();
 
-    /** Fail when jdeps detects unresolved dependencies. */
-    @Parameter(property = "slimjre.failOnMissingDependencies", defaultValue = "true")
+    /** Opt in to failing when jdeps detects unresolved dependencies. */
+    @Parameter(property = "slimjre.failOnMissingDependencies", defaultValue = "false")
     protected boolean failOnMissingDependencies;
 
     /** Additional directory containing dependency JARs. */
