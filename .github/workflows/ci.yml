@@ -29,6 +29,9 @@ jobs:
           cache: maven
       - name: Verify and install plugin
         run: mvn --batch-mode --no-transfer-progress install
+      - name: Run both container variants with native zlib
+        if: runner.os == 'Linux'
+        run: mvn --batch-mode --no-transfer-progress -Dtest=ImageBuilderTest#defaultBaseRunsBothImagesWithNativeZlib -Dslimjre.test.docker=true test
       - name: Generate a runtime and reports
         shell: bash
         run: |

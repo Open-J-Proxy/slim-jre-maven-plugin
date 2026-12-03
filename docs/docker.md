@@ -104,9 +104,10 @@ files or native libraries.
 
 ## Runtime and platform compatibility
 
-Both variants use `gcr.io/distroless/cc-debian12:nonroot` by default, with a
-non-root container user `65532:65532`. This base supplies native libraries,
-not Java: the plugin adds a runtime from the selected local JDK. Override it
+Both variants use `gcr.io/distroless/java-base-debian12:nonroot` by default, with a
+non-root container user `65532:65532`. Despite its name, this base supplies
+Java's native-library dependencies (including zlib), not a Java runtime:
+the plugin adds a runtime from the selected local JDK. Override it
 with `-Dslimjre.from.image=your-compatible-base`; prefer a digest-pinned base
 for reproducible builds. Selecting a base that already contains Java can
 retain an unwanted second runtime in its lower layers.

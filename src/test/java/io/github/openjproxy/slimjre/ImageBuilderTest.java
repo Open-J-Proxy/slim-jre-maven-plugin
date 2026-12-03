@@ -29,6 +29,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.api.condition.OS;
 
 class ImageBuilderTest {
@@ -301,6 +302,48 @@ class ImageBuilderTest {
             assertTrue(helper);
         }
         assertArrayEquals(original, Files.readAllBytes(artifact));
+    }
+
+    @Test @EnabledOnOs(OS.LINUX)
+    @EnabledIfSystemProperty(named = "slimjre.test.docker", matches = "true")
+    void defaultBaseRunsBothImagesWithNativeZlib() throws Exception {
+        Path source = root.resolve("NativeProbe.java");
+        Files.writeString(source, "public class NativeProbe { public static void main(String[] args) throws Exception { "
+                + "System.load(\"/lib/\" + System.getProperty(\"os.arch\").replace(\"amd64\", \"x86_64\") + \"-linux-gnu/libz.so.1\"); "
+                + "byte[] input = \"native-library-smoke-ok\".getBytes(java.nio.charset.StandardCharsets.UTF_8); "
+                + "var bytes = new java.io.ByteArrayOutputStream(); "
+                + "try (var zip = new java.util.zip.GZIPOutputStream(bytes)) { zip.write(input); } "
+                + "try (var zip = new java.util.zip.GZIPInputStream(new java.io.ByteArrayInputStream(bytes.toByteArray()))) { "
+                + "System.out.println(new String(zip.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8)); } } }");
+        assertEquals(0, ToolProvider.getSystemJavaCompiler().run(null, null, null, "-d", root.toString(), source.toString()));
+        Manifest manifest = new Manifest();
+        manifest.getMainAttributes().putValue("Manifest-Version", "1.0");
+        manifest.getMainAttributes().putValue("Main-Class", "NativeProbe");
+        try (var out = new JarOutputStream(Files.newOutputStream(artifact), manifest)) {
+            out.putNextEntry(new JarEntry("NativeProbe.class"));
+            out.write(Files.readAllBytes(root.resolve("NativeProbe.class")));
+            out.closeEntry();
+        }
+        String base;
+        try (var in = getClass().getResourceAsStream("/META-INF/maven/plugin.xml")) {
+            assertNotNull(in);
+            var matcher = java.util.regex.Pattern.compile("<fromImage[^>]*default-value=\"([^\"]+)\"")
+                    .matcher(new String(in.readAllBytes(), StandardCharsets.UTF_8));
+            assertTrue(matcher.find());
+            base = matcher.group(1);
+        }
+        String name = "slim-jre-native-test:" + UUID.randomUUID();
+        var settings = new ImageBuilder.Settings(name, base, null, List.of("--enable-native-access=ALL-UNNAMED"), List.of(),
+                Map.of(), "65532:65532", false);
+        try {
+            new ImageBuilder(config(List.of()), settings, new SystemStreamLog()).build(ImageBuilder.Target.DOCKER);
+            for (String variant : List.of("slim", "full")) {
+                assertEquals("native-library-smoke-ok",
+                        command(List.of("docker", "run", "--rm", name + "-" + variant)).trim());
+            }
+        } finally {
+            command(List.of("docker", "image", "rm", "--force", name + "-slim", name + "-full"));
+        }
     }
 
     private static String modules(Path runtime) throws Exception {

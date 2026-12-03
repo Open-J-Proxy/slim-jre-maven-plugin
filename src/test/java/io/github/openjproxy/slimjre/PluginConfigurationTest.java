@@ -20,7 +20,7 @@ class PluginConfigurationTest {
                 if (java.util.List.of("build", "dockerBuild", "buildTar").contains(goal)) {
                     assertFalse(mojo.group().contains("<executePhase>"), goal);
                     assertTrue(mojo.group().contains("<phase>package</phase>"), goal);
-                    assertTrue(mojo.group().contains("gcr.io/distroless/cc-debian12:nonroot"), goal);
+                    assertTrue(mojo.group().contains("gcr.io/distroless/java-base-debian12:nonroot"), goal);
                     assertTrue(mojo.group().contains("65532:65532"), goal);
                 }
             }

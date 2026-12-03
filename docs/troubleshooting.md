@@ -54,6 +54,17 @@ An ELF/platform error means the selected JDK cannot be packaged for that
 container platform. A missing native-library or libc-version error at startup
 requires a compatible base/JDK combination, not merely more JDK modules.
 
+For `libz.so.1: cannot open shared object file`, the base is missing native
+zlib. Earlier plugin builds defaulted to `gcr.io/distroless/cc-debian12:nonroot`,
+which lacks it. Use the updated default
+`gcr.io/distroless/java-base-debian12:nonroot`, or explicitly set
+`-Dslimjre.from.image=gcr.io/distroless/java-base-debian12:nonroot`, and rebuild
+both images. Remove or update any explicit old `fromImage` setting in the POM.
+This base includes native Java dependencies, not another Java runtime.
+Custom bases must supply the libraries and libc version required by your
+selected JDK and application; the new default cannot guarantee compatibility
+with every JDK build.
+
 If registry publication fails, check `slimjre.to.image`, registry permissions,
 Docker credential configuration/helpers and network access. The two
 publications are separate: the slim image may already exist if the full image

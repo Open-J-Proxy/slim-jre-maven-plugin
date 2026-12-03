@@ -13,7 +13,7 @@ public abstract class AbstractImageMojo extends AbstractSlimJreMojo {
     protected String toImage;
 
     /** Linux base image supplying libc and other native runtime dependencies, but no Java runtime. */
-    @Parameter(property = "slimjre.from.image", defaultValue = "gcr.io/distroless/cc-debian12:nonroot")
+    @Parameter(property = "slimjre.from.image", defaultValue = "gcr.io/distroless/java-base-debian12:nonroot")
     protected String fromImage;
 
     /** Application main class. Defaults to Main-Class from the application manifest. */
