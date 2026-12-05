@@ -106,7 +106,8 @@ are not performance claims, and no Spring Boot result was measured.
 
 - [Getting started](docs/getting-started.md)
 - [Configuration](docs/configuration.md)
-- [Limitations and validation](docs/how-it-works.md)
+- [How it works: layered diagrams](docs/how-it-works.md#understand-it-in-layers)
+- [Limitations and validation](docs/how-it-works.md#static-analysis-is-not-a-proof-of-completeness)
 - [Spring Boot](docs/spring-boot.md)
 - [Docker](docs/docker.md) and [Jib](docs/jib.md) guidance
 - [Troubleshooting](docs/troubleshooting.md)
