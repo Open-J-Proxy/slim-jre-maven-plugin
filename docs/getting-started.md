@@ -46,6 +46,10 @@ complete module set, then builds the two images. Container goals currently
 require Linux and a matching Linux JDK; Docker must be running for `dockerBuild`.
 The original application JAR is not renamed or minimized.
 
+Both variants are enabled by default. Select them with `buildSlim`/`buildFull`,
+override names with `slimImage`/`fullImage`, and add aliases with
+`slimTags`/`fullTags`; see [image naming](docker.md#choose-names-tags-and-variants).
+
 `fromImage` is required: choose a base matching your selected JDK. The example
 uses a glibc base. Alpine is an alternative for a musl JDK, provided its native
 dependencies are installed; see [base-image selection](docker.md#runtime-and-platform-compatibility).

@@ -12,8 +12,10 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
@@ -62,6 +64,20 @@ class ImageBuilderTest {
         }
     }
 
+    private void helloApplication() throws Exception {
+        Path source = root.resolve("Hello.java");
+        Files.writeString(source, "public class Hello { public static void main(String[] args) { System.out.println(\"hello\"); } }");
+        assertEquals(0, ToolProvider.getSystemJavaCompiler().run(null, null, null, "-d", root.toString(), source.toString()));
+        Manifest manifest = new Manifest();
+        manifest.getMainAttributes().putValue("Manifest-Version", "1.0");
+        manifest.getMainAttributes().putValue("Main-Class", "Hello");
+        try (var out = new JarOutputStream(Files.newOutputStream(artifact), manifest)) {
+            out.putNextEntry(new JarEntry("Hello.class"));
+            out.write(Files.readAllBytes(root.resolve("Hello.class")));
+            out.closeEntry();
+        }
+    }
+
     private RuntimeBuilder.Config config(List<String> excluded) {
         return new RuntimeBuilder.Config(artifact, Path.of(System.getProperty("java.home")),
                 root.resolve("runtime"), root.resolve("report.txt"), root.resolve("report.json"), root.toString(),
@@ -72,6 +88,172 @@ class ImageBuilderTest {
     private ImageBuilder.Settings settings(String name) {
         return new ImageBuilder.Settings(name, "scratch", null, List.of("-Dmessage=a b"),
                 List.of("an argument"), Map.of("APP_MODE", "test"), "65532:65532", true);
+    }
+
+    private ImageBuilder.Settings settings(String name, boolean slim, boolean full, String slimImage,
+                                            String fullImage, List<String> slimTags, List<String> fullTags) {
+        var s = settings(name);
+        return new ImageBuilder.Settings(s.destination(), s.base(), s.mainClass(), s.jvmFlags(), s.args(),
+                s.environment(), s.user(), s.offline(), slim, full, slimImage, fullImage, slimTags, fullTags);
+    }
+
+    @Test void exactVariantReferencesOverrideSuffixesAndAliasesStayInTheirRepositories() throws Exception {
+        for (var target : ImageBuilder.Target.values()) {
+            var names = ImageBuilder.imageNames(settings("unused bad name", true, true,
+                    "registry.example:5000/team/slim:release", "other.example/team/full",
+                    List.of("latest", "release", "latest"), List.of("release")), target);
+            assertEquals(List.of("registry.example:5000/team/slim:release", "other.example/team/full:latest"),
+                    names.stream().map(v -> v.name().toStringWithQualifier()).toList());
+            assertEquals(Set.of("latest"), names.get(0).tags());
+            assertEquals(Set.of("release"), names.get(1).tags());
+            names = ImageBuilder.imageNames(settings("app:1.0", true, true,
+                    "custom:exact", null, List.of(), List.of()), target);
+            assertEquals(List.of("custom:exact", "app:1.0-full"),
+                    names.stream().map(v -> v.name().toStringWithQualifier()).toList());
+            names = ImageBuilder.imageNames(settings(null, true, false, "app:" + "a".repeat(128),
+                    null, List.of(), List.of()), target);
+            assertEquals("a".repeat(128), names.get(0).name().getTag().orElseThrow());
+        }
+    }
+
+    @Test void rejectsAliasAndPrimaryCollisionsAndInvalidEnabledConfigurationBeforeWrites() throws Exception {
+        for (var s : List.of(
+                settings("app", false, false, null, null, List.of(), List.of()),
+                settings("app", true, true, "app:same", "docker.io/library/app:same", List.of(), List.of()),
+                settings("app", true, true, null, null, List.of("latest-full"), List.of()),
+                settings("app", true, true, null, null, List.of("alias"), List.of("alias")),
+                settings("app", true, true, "scratch", null, List.of(), List.of()),
+                settings("app", true, true, null, "app@sha256:" + "a".repeat(64), List.of(), List.of()),
+                settings("app", true, true, "bad name", null, List.of(), List.of()))) {
+            assertThrows(Exception.class, () -> new ImageBuilder(config(List.of()), s,
+                    new SystemStreamLog()).build(ImageBuilder.Target.TAR));
+            assertFalse(Files.exists(root.resolve("runtime")));
+            assertFalse(Files.exists(root.resolve("slim-jre-images")));
+        }
+        for (String tag : List.of("", " ", "repo:tag", "repo/tag", "@sha256:abc", "-bad", "a".repeat(129))) {
+            for (boolean slim : List.of(true, false)) {
+                var s = settings("app", true, true, null, null,
+                        slim ? List.of(tag) : List.of(), slim ? List.of() : List.of(tag));
+                assertThrows(IllegalArgumentException.class, () -> new ImageBuilder(config(List.of()), s,
+                        new SystemStreamLog()).build(ImageBuilder.Target.TAR));
+                assertFalse(Files.exists(root.resolve("runtime")));
+                assertFalse(Files.exists(root.resolve("slim-jre-images")));
+            }
+        }
+        var separate = settings("app", true, true, "one:release", "two:release",
+                List.of("latest"), List.of("latest"));
+        assertEquals(2, ImageBuilder.imageNames(separate, ImageBuilder.Target.REGISTRY).size());
+    }
+
+    @Test void dockerHubEffectiveNameAndAliasCollisionsFailBeforeWritesForEveryTarget() throws Exception {
+        for (String fullRepository : List.of("docker.io/app", "docker.io/library/app",
+                "registry-1.docker.io/app", "index.docker.io/app", "registry.hub.docker.com/app")) {
+            for (var s : List.of(
+                    settings(null, true, true, "app:release", fullRepository + ":release", List.of(), List.of()),
+                    settings(null, true, true, "app:slim", fullRepository + ":full", List.of("full"), List.of()),
+                    settings(null, true, true, "app:slim", fullRepository + ":full", List.of(), List.of("slim")),
+                    settings(null, true, true, "app:slim", fullRepository + ":full", List.of("alias"), List.of("alias")))) {
+                for (var target : ImageBuilder.Target.values()) {
+                    var error = assertThrows(IllegalArgumentException.class,
+                            () -> new ImageBuilder(config(List.of()), s, new SystemStreamLog()).build(target));
+                    assertTrue(error.getMessage().contains("tags overlap"));
+                    assertFalse(Files.exists(root.resolve("runtime")));
+                    assertFalse(Files.exists(root.resolve("runtime-full")));
+                    assertFalse(Files.exists(root.resolve("slim-jre-images")));
+                }
+            }
+        }
+        for (var target : ImageBuilder.Target.values()) {
+            assertEquals(2, ImageBuilder.imageNames(settings(null, true, true, "app:release",
+                    "docker.io/team/app:release", List.of("alias"), List.of("alias")), target).size());
+            assertEquals(2, ImageBuilder.imageNames(settings(null, true, true, "registry.example/app:release",
+                    "registry.example/library/app:release", List.of("alias"), List.of("alias")), target).size());
+            if (target != ImageBuilder.Target.REGISTRY) {
+                var serializedCollision = settings(null, true, true, "docker.io/library/team/app:release",
+                        "docker.io/team/app:release", List.of(), List.of());
+                assertThrows(IllegalArgumentException.class,
+                        () -> ImageBuilder.imageNames(serializedCollision, target));
+            }
+        }
+    }
+
+    @Test void registryNeedsAnExplicitDestinationForEveryEnabledVariantAndIgnoresDisabledNames() throws Exception {
+        for (boolean slim : List.of(true, false)) {
+            var s = settings(null, slim, !slim, slim ? "app:slim" : "bad name",
+                    slim ? "scratch" : "app:full", slim ? List.of("latest") : List.of("invalid tag"),
+                    slim ? List.of("invalid tag") : List.of("latest"));
+            assertEquals(1, ImageBuilder.imageNames(s, ImageBuilder.Target.REGISTRY).size());
+            var missing = settings(null, true, true, slim ? "app:slim" : null,
+                    slim ? null : "app:full", List.of(), List.of());
+            assertThrows(IllegalArgumentException.class,
+                    () -> ImageBuilder.imageNames(missing, ImageBuilder.Target.REGISTRY));
+        }
+        assertEquals(2, ImageBuilder.imageNames(settings(null, true, true, "app:slim", "app:full",
+                List.of(), List.of()), ImageBuilder.Target.REGISTRY).size());
+        BuildMojo mojo = new BuildMojo();
+        mojo.project = new MavenProject();
+        mojo.project.setArtifactId("must-not-be-used");
+        mojo.project.setVersion("1.0");
+        mojo.fromImage = "scratch";
+        mojo.slimImage = "app:slim";
+        var missing = assertThrows(MojoExecutionException.class, mojo::execute);
+        assertTrue(missing.getMessage().contains("slimjre.full.image"));
+        mojo.fullImage = "app:full";
+        jar(artifact, null, false);
+        mojo.artifact = artifact.toFile();
+        mojo.outputDirectory = root.resolve("runtime").toFile();
+        mojo.reportFile = root.resolve("report.txt").toFile();
+        mojo.jsonReportFile = root.resolve("report.json").toFile();
+        var launch = assertThrows(MojoExecutionException.class, mojo::execute);
+        assertTrue(launch.getMessage().contains("Main-Class"), launch.getMessage());
+        assertFalse(Files.exists(root.resolve("runtime")));
+    }
+
+    @Test void bothDisabledFailsForEveryTargetBeforeInspectingJdkOrWritingOutputs() throws Exception {
+        for (var target : ImageBuilder.Target.values()) {
+            var s = settings(null, false, false, "bad name", "scratch",
+                    List.of("invalid tag"), List.of("invalid tag"));
+            var error = assertThrows(IllegalArgumentException.class,
+                    () -> new ImageBuilder(config(List.of()), s, new SystemStreamLog()).build(target));
+            assertTrue(error.getMessage().contains("slimjre.buildSlim"));
+            assertTrue(error.getMessage().contains("slimjre.buildFull"));
+            assertFalse(Files.exists(root.resolve("runtime")));
+            assertFalse(Files.exists(root.resolve("runtime-full")));
+            assertFalse(Files.exists(root.resolve("slim-jre-images")));
+        }
+    }
+
+    @Test @EnabledOnOs(OS.LINUX)
+    void slimOnlyWithMissingJmodsValidatesOnlySlimAndLeavesFullOutputsUntouched() throws Exception {
+        Path jdk = Files.createDirectories(root.resolve("jdk"));
+        Path bin = Files.createDirectories(jdk.resolve("bin"));
+        Files.createSymbolicLink(bin.resolve("java"), Path.of(System.getProperty("java.home"), "bin", "java"));
+        assertFalse(Files.exists(jdk.resolve("jmods")));
+        Path full = Files.createDirectories(root.resolve("runtime-full"));
+        Files.writeString(full.resolve("important.txt"), "keep full");
+        Files.writeString(root.resolve("report-full.txt"), "keep full report");
+        Path images = Files.createDirectories(root.resolve("slim-jre-images"));
+        Files.createLink(images.resolve("full.tar"), artifact);
+        var c = config(List.of());
+        var missingJmods = new RuntimeBuilder.Config(c.artifact(), jdk, c.output(), c.report(), c.jsonReport(),
+                c.buildDirectory(), c.dependencies(), c.add(), c.exclude(), c.ignoreMissing(), c.timeout(),
+                c.cache(), c.validate(), c.compression(), c.stripDebug(), c.excludeManPages(),
+                c.excludeHeaderFiles(), c.bindServices(), c.validateApplication(),
+                c.applicationArguments(), c.applicationEnvironment());
+        for (var target : ImageBuilder.Target.values()) {
+            var error = assertThrows(IOException.class, () -> new ImageBuilder(missingJmods,
+                    settings(null, true, false, "ojp:slim", "invalid disabled name",
+                            List.of(), List.of("invalid disabled tag")), new SystemStreamLog()).build(target));
+            assertEquals("JDK jmods directory not found: " + jdk, error.getMessage(),
+                    "Slim configuration must fail validation, not fullConfig's jmods enumeration");
+            assertEquals("keep full", Files.readString(full.resolve("important.txt")));
+            assertEquals("keep full report", Files.readString(root.resolve("report-full.txt")));
+            assertTrue(Files.isSameFile(images.resolve("full.tar"), artifact));
+            assertFalse(Files.exists(c.output()));
+            assertFalse(Files.exists(c.report()));
+            assertFalse(Files.exists(c.jsonReport()));
+            assertFalse(Files.exists(images.resolve("slim.tar")));
+        }
     }
 
     @Test void suffixesTagsRatherThanNamesAndHandlesRegistryPortsAndDefaults() throws Exception {
@@ -252,18 +434,65 @@ class ImageBuilderTest {
     }
 
     @Test @EnabledOnOs(OS.LINUX)
+    void slimOnlyPreservesDisabledUnmanagedFullRuntimeReportsAndUnsafeTar() throws Exception {
+        helloApplication();
+        var c = config(List.of());
+        Path full = Files.createDirectories(root.resolve("runtime-full"));
+        Files.writeString(full.resolve("important.txt"), "keep");
+        Files.createSymbolicLink(root.resolve("report-full.txt"), artifact);
+        Files.writeString(root.resolve("report-full.json"), "keep report");
+        Path images = Files.createDirectories(root.resolve("slim-jre-images"));
+        Files.createLink(images.resolve("full.tar"), artifact);
+        byte[] original = Files.readAllBytes(artifact);
+        BuildTarMojo mojo = new BuildTarMojo();
+        mojo.project = new MavenProject();
+        mojo.project.setArtifactId("project-default");
+        mojo.project.setVersion("1.0");
+        mojo.project.getBuild().setDirectory(root.toString());
+        mojo.artifact = artifact.toFile();
+        mojo.outputDirectory = c.output().toFile();
+        mojo.reportFile = c.report().toFile();
+        mojo.jsonReportFile = c.jsonReport().toFile();
+        mojo.fromImage = "scratch";
+        mojo.user = "65532:65532";
+        mojo.timeoutSeconds = 120;
+        mojo.buildFull = false;
+        mojo.fullImage = "invalid disabled name";
+        mojo.fullTags = List.of("invalid disabled tag");
+        mojo.execute();
+        assertEquals(Set.of("project-default:1.0-slim"), repoTags(images.resolve("slim.tar")));
+        assertEquals("keep", Files.readString(full.resolve("important.txt")));
+        assertTrue(Files.isSymbolicLink(root.resolve("report-full.txt")));
+        assertEquals("keep report", Files.readString(root.resolve("report-full.json")));
+        assertTrue(Files.isSameFile(images.resolve("full.tar"), artifact));
+        assertArrayEquals(original, Files.readAllBytes(artifact));
+    }
+
+    @Test @EnabledOnOs(OS.LINUX)
+    void fullOnlySkipsSlimRuntimeValidationAndPreservesItsOutputs() throws Exception {
+        helloApplication();
+        var c = config(List.of("java.base"));
+        Path slim = Files.createDirectories(c.output());
+        Files.writeString(slim.resolve("important.txt"), "keep slim");
+        Files.createSymbolicLink(c.report(), artifact);
+        Files.writeString(c.jsonReport(), "keep slim report");
+        Path images = Files.createDirectories(root.resolve("slim-jre-images"));
+        Files.createSymbolicLink(images.resolve("slim.tar"), artifact);
+        byte[] original = Files.readAllBytes(artifact);
+        new ImageBuilder(c, settings(null, false, true, "bad name", "ojp:full",
+                List.of("bad tag"), List.of("latest-full")), new SystemStreamLog()).build(ImageBuilder.Target.TAR);
+        assertEquals(Set.of("ojp:full", "ojp:latest-full"), repoTags(images.resolve("full.tar")));
+        assertEquals("keep slim", Files.readString(slim.resolve("important.txt")));
+        assertTrue(Files.isSymbolicLink(c.report()));
+        assertEquals("keep slim report", Files.readString(c.jsonReport()));
+        assertTrue(Files.isSymbolicLink(images.resolve("slim.tar")));
+        assertArrayEquals(original, Files.readAllBytes(artifact));
+        assertTrue(modules(root.resolve("runtime-full")).contains("java.base"));
+    }
+
+    @Test @EnabledOnOs(OS.LINUX)
     void buildsBothOfflineTarImagesWithDistinctRuntimesAndRunnableManifestApplication() throws Exception {
-        Path source = root.resolve("Hello.java");
-        Files.writeString(source, "public class Hello { public static void main(String[] args) { System.out.println(\"hello\"); } }");
-        assertEquals(0, ToolProvider.getSystemJavaCompiler().run(null, null, null, "-d", root.toString(), source.toString()));
-        Manifest manifest = new Manifest();
-        manifest.getMainAttributes().putValue("Manifest-Version", "1.0");
-        manifest.getMainAttributes().putValue("Main-Class", "Hello");
-        try (var out = new JarOutputStream(Files.newOutputStream(artifact), manifest)) {
-            out.putNextEntry(new JarEntry("Hello.class"));
-            out.write(Files.readAllBytes(root.resolve("Hello.class")));
-            out.closeEntry();
-        }
+        helloApplication();
         byte[] original = Files.readAllBytes(artifact);
         var config = config(List.of("java.desktop"));
         Path unrelated = root.resolve("unrelated-input");
@@ -271,7 +500,9 @@ class ImageBuilderTest {
         Path images = Files.createDirectories(root.resolve("slim-jre-images"));
         Files.createLink(images.resolve("slim.tar"), unrelated);
         Files.createLink(images.resolve("full.tar"), unrelated);
-        new ImageBuilder(config, settings("example:1.0"), new SystemStreamLog()).build(ImageBuilder.Target.TAR);
+        new ImageBuilder(config, settings("ojp:0.4.0-beta", true, true, null, null,
+                List.of("0.4.0-beta", "latest", "latest"), List.of("latest-full")),
+                new SystemStreamLog()).build(ImageBuilder.Target.TAR);
         assertEquals("preserve shared inode", Files.readString(unrelated));
         assertFalse(Files.isSameFile(images.resolve("slim.tar"), unrelated));
         assertFalse(Files.isSameFile(images.resolve("full.tar"), unrelated));
@@ -309,7 +540,11 @@ class ImageBuilderTest {
             }
             ObjectMapper mapper = new ObjectMapper();
             JsonNode imageManifest = mapper.readTree(json.get("manifest.json")).get(0);
-            assertEquals("example:1.0-" + variant, imageManifest.get("RepoTags").get(0).asText());
+            Set<String> expectedTags = variant.equals("slim")
+                    ? Set.of("ojp:0.4.0-beta-slim", "ojp:0.4.0-beta", "ojp:latest")
+                    : Set.of("ojp:0.4.0-beta-full", "ojp:latest-full");
+            assertEquals(expectedTags, tags(imageManifest));
+            assertEquals(expectedTags.size(), imageManifest.get("RepoTags").size());
             JsonNode imageConfig = mapper.readTree(json.get(imageManifest.get("Config").asText()));
             assertEquals("linux", imageConfig.get("os").asText());
             JsonNode container = imageConfig.get("config");
@@ -353,22 +588,51 @@ class ImageBuilderTest {
         String base = System.getProperty("slimjre.test.fromImage");
         assertNotNull(base, "Select a glibc test base with -Dslimjre.test.fromImage");
         String name = "slim-jre-native-test:" + UUID.randomUUID();
+        String aliasTag = "alias-" + UUID.randomUUID();
         var settings = new ImageBuilder.Settings(name, base, null, List.of("--enable-native-access=ALL-UNNAMED",
                 "-Dojp.server.log.file=/tmp/ojp-logs/ojp-server.log"), List.of(),
-                Map.of("OJP_LIBS_PATH", "/opt/ojp/ojp-libs"), "65532:65532", false);
+                Map.of("OJP_LIBS_PATH", "/opt/ojp/ojp-libs"), "65532:65532", false,
+                true, true, null, null, List.of(aliasTag + "-slim"), List.of(aliasTag + "-full"));
         try {
             new ImageBuilder(config(List.of()), settings, new SystemStreamLog()).build(ImageBuilder.Target.DOCKER);
             for (String variant : List.of("slim", "full")) {
                 assertEquals("native-library-smoke-ok",
                         command(List.of("docker", "run", "--rm", name + "-" + variant)).trim());
+                String alias = "slim-jre-native-test:" + aliasTag + "-" + variant;
+                assertEquals(command(List.of("docker", "image", "inspect", "--format", "{{.Id}}", name + "-" + variant)),
+                        command(List.of("docker", "image", "inspect", "--format", "{{.Id}}", alias)));
+                assertEquals("native-library-smoke-ok", command(List.of("docker", "run", "--rm", alias)).trim());
             }
         } finally {
-            command(List.of("docker", "image", "rm", "--force", name + "-slim", name + "-full"));
+            command(List.of("docker", "image", "rm", "--force", name + "-slim", name + "-full",
+                    "slim-jre-native-test:" + aliasTag + "-slim", "slim-jre-native-test:" + aliasTag + "-full"));
         }
     }
 
     private static String modules(Path runtime) throws Exception {
         return command(List.of(runtime.resolve("bin/java").toString(), "--list-modules"));
+    }
+
+    private static Set<String> repoTags(Path tar) throws Exception {
+        try (var in = new TarArchiveInputStream(Files.newInputStream(tar))) {
+            var entry = in.getNextEntry();
+            while (entry != null) {
+                if (entry.getName().equals("manifest.json")) {
+                    JsonNode manifest = new ObjectMapper().readTree(in.readAllBytes());
+                    assertEquals(1, manifest.size(), "One image with all aliases per archive");
+                    return tags(manifest.get(0));
+                }
+                entry = in.getNextEntry();
+            }
+        }
+        throw new AssertionError("Missing image manifest");
+    }
+
+    private static Set<String> tags(JsonNode manifest) {
+        Set<String> tags = new HashSet<>();
+        manifest.get("RepoTags").forEach(tag -> tags.add(tag.asText()));
+        assertEquals(tags.size(), manifest.get("RepoTags").size(), "Aliases must be deduplicated");
+        return tags;
     }
 
     private static String command(List<String> command) throws Exception {

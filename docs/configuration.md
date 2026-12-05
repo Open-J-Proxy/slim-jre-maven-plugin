@@ -20,9 +20,9 @@ example, modules used dynamically can be added explicitly:
 
 - `analyse`: analyze inputs and report modules without creating a runtime.
 - `runtime`: analyze inputs and generate only the slim runtime directory.
-- `build`: generate both runtimes and publish `-slim` and `-full` images to a registry.
-- `dockerBuild`: generate both runtimes and load both images into a local Docker daemon.
-- `buildTar`: generate both runtimes and write two container image tar archives.
+- `build`: generate enabled runtimes and publish their images and aliases to a registry.
+- `dockerBuild`: generate enabled runtimes and load their images and aliases into a local Docker daemon.
+- `buildTar`: generate enabled runtimes and write one image tar archive per variant, including aliases.
 - `validate`: validate an existing runtime.
 - `help`: show plugin help.
 
@@ -80,7 +80,13 @@ The following apply to `build`, `dockerBuild`, and `buildTar`:
 
 | Parameter | Property | Default / purpose |
 | --- | --- | --- |
-| `toImage` | `slimjre.to.image` | Required for registry publication; otherwise `${project.artifactId}:${project.version}`. Output tags receive `-slim` and `-full`. |
+| `toImage` | `slimjre.to.image` | Naming template; defaults to `${project.artifactId}:${project.version}` for Docker/tar. Derived tags receive `-slim`/`-full`. Registry builds require this or explicit names for every enabled variant. |
+| `buildSlim` | `slimjre.buildSlim` | `true`; generate the slim runtime and image. |
+| `buildFull` | `slimjre.buildFull` | `true`; generate the full runtime and image. |
+| `slimImage` | `slimjre.slim.image` | Optional exact slim image reference, overriding the derived name; no suffix is added. |
+| `fullImage` | `slimjre.full.image` | Optional exact full image reference, overriding the derived name; no suffix is added. |
+| `slimTags` | POM list | Additional bare tags for the slim image's repository, e.g. `1.0.0-slim`. Same image, not another runtime build. |
+| `fullTags` | POM list | Additional bare tags for the full image's repository. |
 | `fromImage` | `slimjre.from.image` | Required; no default. Choose a Linux base compatible with the selected JDK and its native dependencies. Used for both images. |
 | `mainClass` | `slimjre.mainClass` | Manifest `Main-Class`; set explicitly if the application has no executable manifest. |
 | `jvmFlags` | POM list | JVM arguments for the container launcher. |
@@ -94,6 +100,14 @@ local application validation. Container goals package but do not execute the
 application during image assembly unless local application validation is
 explicitly enabled. See [container usage](docker.md) for examples and platform
 requirements.
+
+At least one variant must be enabled. Disabled variants are not generated,
+published or replaced; existing outputs for them are left untouched. Explicit
+image names can use different repositories, but each variant's extra tags belong
+to that variant's repository. Digest destinations and invalid tags are rejected.
+Enabled slim/full destinations must not overlap, including their aliases.
+`buildTar` produces one archive per enabled variant containing all its tags;
+archive filenames remain `slim.tar` and `full.tar`.
 
 Check the report and test the complete application. Ignoring unresolved
 dependencies, excluding required modules or relying only on static analysis

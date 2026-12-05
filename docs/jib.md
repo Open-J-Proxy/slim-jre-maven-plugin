@@ -5,9 +5,9 @@ Dockerfile, or manual runtime-copy step is not required.
 
 | Goal | Destination | Docker daemon |
 | --- | --- | --- |
-| `slim-jre:build` | Registry, both tags | Not required |
-| `slim-jre:dockerBuild` | Local Docker, both tags | Required |
-| `slim-jre:buildTar` | Two image tar archives | Not required |
+| `slim-jre:build` | Registry, enabled variants and aliases | Not required |
+| `slim-jre:dockerBuild` | Local Docker, enabled variants and aliases | Required |
+| `slim-jre:buildTar` | One archive per enabled variant, with aliases | Not required |
 
 Use the goal in the same Maven invocation that packages the application,
 for example `mvn package slim-jre:dockerBuild`. Each goal includes analysis
@@ -16,7 +16,9 @@ goal, configure a [lifecycle execution](getting-started.md).
 
 Goal names and target semantics mirror Jib, but this is not a drop-in
 implementation of every Jib option. The distinguishing behavior is automatic
-generation of **two runtimes and two images**. Configuration uses this plugin's
+generation of **slim and full runtimes and images** by default. Select variants
+with `buildSlim`/`buildFull`, override names with `slimImage`/`fullImage`, and add
+same-repository aliases with `slimTags`/`fullTags`. Configuration uses this plugin's
 parameters, not `jib.*` properties or Jib extension configuration.
 
 Unlike typical Jib configurations that take Java from the base image, this

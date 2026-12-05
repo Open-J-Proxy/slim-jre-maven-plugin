@@ -8,9 +8,34 @@ import org.apache.maven.plugins.annotations.Parameter;
 
 /** Shared configuration for the paired application images. */
 public abstract class AbstractImageMojo extends AbstractSlimJreMojo {
-    /** Destination name; the tag receives -slim and -full suffixes. Required for registry builds. */
+    /** Destination template; the tag receives -slim and -full suffixes.
+     * Registry builds require this template or an explicit image name for each enabled variant. */
     @Parameter(property = "slimjre.to.image")
     protected String toImage;
+
+    /** Build the slim runtime and image. */
+    @Parameter(property = "slimjre.buildSlim", defaultValue = "true")
+    protected boolean buildSlim = true;
+
+    /** Build the full runtime and image. */
+    @Parameter(property = "slimjre.buildFull", defaultValue = "true")
+    protected boolean buildFull = true;
+
+    /** Exact slim image reference, overriding the generated destination. */
+    @Parameter(property = "slimjre.slim.image")
+    protected String slimImage;
+
+    /** Exact full image reference, overriding the generated destination. */
+    @Parameter(property = "slimjre.full.image")
+    protected String fullImage;
+
+    /** Additional bare tags in the slim image repository. */
+    @Parameter(property = "slimjre.slim.tags")
+    protected List<String> slimTags = new ArrayList<>();
+
+    /** Additional bare tags in the full image repository. */
+    @Parameter(property = "slimjre.full.tags")
+    protected List<String> fullTags = new ArrayList<>();
 
     /** Linux base image supplying libc and other native runtime dependencies, but no Java runtime. */
     @Parameter(property = "slimjre.from.image", required = true)
@@ -39,17 +64,16 @@ public abstract class AbstractImageMojo extends AbstractSlimJreMojo {
     protected void buildImages(ImageBuilder.Target target) throws MojoExecutionException {
         try {
             String destination = toImage;
-            if (destination == null || destination.isBlank()) {
-                if (target == ImageBuilder.Target.REGISTRY) {
-                    throw new IllegalArgumentException("slimjre.to.image is required for build (registry publication)");
-                }
+            if ((destination == null || destination.isBlank()) && target != ImageBuilder.Target.REGISTRY) {
                 destination = project.getArtifactId() + ":" + project.getVersion();
             }
+            ImageBuilder.Settings settings = new ImageBuilder.Settings(destination, fromImage, mainClass,
+                    jvmFlags, args, environment, user, session != null && session.isOffline(),
+                    buildSlim, buildFull, slimImage, fullImage, slimTags, fullTags);
+            ImageBuilder.imageNames(settings, target);
             if (fromImage == null || fromImage.isBlank()) {
                 throw new IllegalArgumentException("slimjre.from.image is required; choose a base compatible with the selected JDK");
             }
-            ImageBuilder.Settings settings = new ImageBuilder.Settings(destination, fromImage, mainClass,
-                    jvmFlags, args, environment, user, session != null && session.isOffline());
             new ImageBuilder(runtimeConfig(), settings, getLog()).build(target);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();

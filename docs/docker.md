@@ -21,6 +21,28 @@ No separate `analyse` or `runtime` invocation is required. To make
 `mvn package` alone generate both images, configure the execution shown in
 [getting started](getting-started.md).
 
+### Choose names, tags and variants
+
+By default both variants are enabled. Override their exact references with
+`slimImage` and `fullImage`; no suffix is added to these explicit names.
+Use `slimTags` and `fullTags` for additional bare tags in the respective
+repository. Those tags point to the same image, not separately generated copies.
+
+```xml
+<configuration>
+  <fromImage>gcr.io/distroless/java-base-debian12:nonroot</fromImage>
+  <buildSlim>true</buildSlim>
+  <buildFull>false</buildFull>
+  <slimImage>registry.example.com/team/app:1.0</slimImage>
+  <slimTags><tag>1.0-slim</tag><tag>latest</tag></slimTags>
+</configuration>
+```
+
+For example, `-Dslimjre.buildFull=false` skips the full runtime and image.
+Both switches default to `true`; disabling both is an error. Existing outputs
+of disabled variants are not deleted. The options apply to Docker, registry
+and tar goals; each enabled variant's tar archive contains all its tags.
+
 ## Registry and archive targets
 
 ```sh
@@ -35,7 +57,8 @@ The registry goal publishes
 `registry.example.com/team/my-app:1.0-full`. The suffix is appended to the
 **tag**, not to the repository name or application JAR. A registry port is
 preserved; digest-only destinations are not valid output tags. The registry
-goal requires an explicit destination to avoid accidental publication.
+goal requires `toImage` or explicit names for every enabled variant to avoid
+accidental publication. `slimImage` and `fullImage` override derived names.
 
 The tar goal writes `target/slim-jre-images/slim.tar` and
 `target/slim-jre-images/full.tar`, suitable for `docker load`:
@@ -112,6 +135,11 @@ in the OJP server POM (after application packaging):
 <configuration>
   <fromImage>gcr.io/distroless/java-base-debian12:nonroot</fromImage>
   <toImage>rrobetti/ojp:1.0.0</toImage>
+  <buildSlim>true</buildSlim>
+  <buildFull>true</buildFull>
+  <slimImage>rrobetti/ojp:1.0.0</slimImage>
+  <slimTags><tag>1.0.0-slim</tag></slimTags>
+  <fullImage>rrobetti/ojp:1.0.0-full</fullImage>
   <additionalDependenciesDirectory>${project.basedir}/ojp-libs</additionalDependenciesDirectory>
   <jvmFlags>
     <jvmFlag>-Dojp.server.log.file=/tmp/ojp-logs/ojp-server.log</jvmFlag>
@@ -130,11 +158,18 @@ uses the mounted `/opt/ojp/ojp-libs`. The mount and JARs must be readable by
 UID 65532. Do not set a conflicting `-Dojp.libs.path` in `jvmFlags`: it takes
 precedence over the environment variable.
 
-OJP defaults to INFO without a log-level override. To use the requested
-unsuffixed local image name, choose which variant it represents once:
+Build with `mvn package slim-jre:dockerBuild` (or `mvn package` when bound).
+The same build creates these three references:
+
+- `rrobetti/ojp:1.0.0`: slim image.
+- `rrobetti/ojp:1.0.0-slim`: the **same** slim image, with the same image ID.
+- `rrobetti/ojp:1.0.0-full`: full image.
+
+No manual `docker tag` is needed. `build` publishes all three references;
+`buildTar` writes slim's two tags into `slim.tar` and full's into `full.tar`.
+OJP defaults to INFO without a log-level override:
 
 ```sh
-docker tag rrobetti/ojp:1.0.0-full rrobetti/ojp:1.0.0
 docker run --rm --name benchmark-ojp --network host \
   -e OJP_SERVER_SLOWQUERYSEGREGATION_ENABLED=true \
   -e JAVA_TOOL_OPTIONS=-Dojp.server.logLevel=ERROR \
@@ -142,9 +177,9 @@ docker run --rm --name benchmark-ojp --network host \
   rrobetti/ojp:1.0.0
 ```
 
-Run from the directory containing `ojp-libs`. The plugin still generates
-`-slim` and `-full` tags; it does not choose an unsuffixed alias or publish one
-automatically. Alternatively, use either suffixed tag directly.
+Run from the directory containing `ojp-libs`. Alternatively, use either
+suffixed tag directly. To build only slim and its alias, set `buildFull` to
+`false`; to build only full, set `buildSlim` to `false`.
 The shown `JAVA_TOOL_OPTIONS` deliberately overrides INFO to ERROR without
 changing the baked-in log paths. Omit that option to run at the default INFO.
 The read-write driver mount works; adding `:ro` is preferable when drivers

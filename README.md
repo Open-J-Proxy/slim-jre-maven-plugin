@@ -57,6 +57,11 @@ automatically. Configure the image destination for registry builds; see
 [getting started](docs/getting-started.md) and
 [configuration](docs/configuration.md).
 
+Set `slimImage`/`fullImage` to override names, `slimTags`/`fullTags` to add aliases,
+and `buildSlim`/`buildFull` to select variants (both default to `true`).
+See [the OJP example](docs/docker.md#ojp-with-a-mounted-driver-directory) for
+an unsuffixed slim tag, a `-slim` alias and a `-full` image in one build.
+
 Every container build requires an explicit `fromImage`; there is no default.
 The example above suits a compatible glibc JDK. Consider an Alpine-based image
 for a musl JDK, with the required native libraries installed; see

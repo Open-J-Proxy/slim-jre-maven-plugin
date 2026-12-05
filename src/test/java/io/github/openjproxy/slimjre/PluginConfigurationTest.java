@@ -24,6 +24,18 @@ class PluginConfigurationTest {
                     assertTrue(Pattern.compile("<parameter>\\s*<name>fromImage</name>.*?<required>true</required>",
                             Pattern.DOTALL).matcher(mojo.group()).find(), goal);
                     assertTrue(mojo.group().contains("65532:65532"), goal);
+                    for (String variant : java.util.List.of("Slim", "Full")) {
+                        assertTrue(mojo.group().contains("<build" + variant
+                                + " implementation=\"boolean\" default-value=\"true\">${slimjre.build"
+                                + variant + "}</build" + variant + ">"), goal);
+                        String lower = variant.toLowerCase(java.util.Locale.ROOT);
+                        assertTrue(mojo.group().contains("<" + lower
+                                + "Image implementation=\"java.lang.String\">${slimjre." + lower
+                                + ".image}</" + lower + "Image>"), goal);
+                        assertTrue(mojo.group().contains("<" + lower
+                                + "Tags implementation=\"java.util.List\">${slimjre." + lower
+                                + ".tags}</" + lower + "Tags>"), goal);
+                    }
                 }
             }
         }

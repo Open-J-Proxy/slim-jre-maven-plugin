@@ -16,15 +16,19 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.FileVisitResult;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.SimpleFileVisitor;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -39,7 +43,17 @@ final class ImageBuilder {
     enum Target { REGISTRY, DOCKER, TAR }
 
     record Settings(String destination, String base, String mainClass, List<String> jvmFlags,
-                    List<String> args, Map<String, String> environment, String user, boolean offline) {}
+                    List<String> args, Map<String, String> environment, String user, boolean offline,
+                    boolean buildSlim, boolean buildFull, String slimImage, String fullImage,
+                    List<String> slimTags, List<String> fullTags) {
+        Settings(String destination, String base, String mainClass, List<String> jvmFlags,
+                 List<String> args, Map<String, String> environment, String user, boolean offline) {
+            this(destination, base, mainClass, jvmFlags, args, environment, user, offline,
+                    true, true, null, null, List.of(), List.of());
+        }
+    }
+
+    record Variant(String variant, ImageReference name, Set<String> tags) {}
 
     private final RuntimeBuilder.Config runtime;
     private final Settings settings;
@@ -53,35 +67,45 @@ final class ImageBuilder {
 
     void build(Target target) throws Exception {
         // Validate naming, launch configuration and platform before running jdeps/jlink.
-        List<ImageReference> names = imageNames(settings.destination);
+        List<Variant> variants = imageNames(settings, target);
         baseBuilder(settings.base);
         List<String> entrypoint = entrypoint(runtime.artifact(), settings.mainClass, settings.jvmFlags);
         if (settings.user == null || settings.user.isBlank()) throw new IllegalArgumentException("Container user must not be empty");
         Platform platform = platform(runtime.jdkHome().resolve("bin/java"), System.getProperty("os.name"), System.getProperty("os.arch"));
         FileEntriesLayer application = applicationLayer(runtime.artifact(), runtime.dependencies());
-        RuntimeBuilder.Config full = fullConfig(runtime);
-        new RuntimeBuilder(runtime, log).validateConfiguration("build");
-        new RuntimeBuilder(full, log).validateConfiguration("build");
-        checkReports(runtime, full);
+        List<RuntimeBuilder.Config> configs = new ArrayList<>();
+        for (Variant variant : variants) {
+            RuntimeBuilder.Config config = variant.variant.equals("slim") ? runtime : fullConfig(runtime);
+            new RuntimeBuilder(config, log).validateConfiguration("build");
+            configs.add(config);
+        }
+        checkReports(configs);
         Path imageDirectory = Path.of(runtime.buildDirectory()).toAbsolutePath().normalize().resolve("slim-jre-images");
-        List<Path> protectedPaths = new ArrayList<>(List.of(runtime.output(), full.output(), runtime.artifact(), runtime.jdkHome(),
-                runtime.report(), runtime.jsonReport(), full.report(), full.jsonReport()));
+        List<Path> protectedPaths = new ArrayList<>(List.of(runtime.artifact(), runtime.jdkHome()));
+        for (RuntimeBuilder.Config config : configs) {
+            protectedPaths.addAll(List.of(config.output(), config.report(), config.jsonReport()));
+        }
         if (settings.base.startsWith("tar://")) protectedPaths.add(Path.of(settings.base.substring("tar://".length())));
-        checkImageDirectory(imageDirectory, protectedPaths, runtime.dependencies());
+        Set<Path> disabledTars = new HashSet<>();
+        if (!settings.buildSlim) disabledTars.add(imageDirectory.resolve("slim.tar"));
+        if (!settings.buildFull) disabledTars.add(imageDirectory.resolve("full.tar"));
+        checkImageDirectory(imageDirectory, protectedPaths, runtime.dependencies(), disabledTars);
         Files.createDirectories(imageDirectory);
-        for (int i = 0; i < 2; i++) {
-            RuntimeBuilder.Config config = i == 0 ? runtime : full;
-            String variant = i == 0 ? "slim" : "full";
+        for (int i = 0; i < variants.size(); i++) {
+            RuntimeBuilder.Config config = configs.get(i);
+            Variant selected = variants.get(i);
+            String variant = selected.variant;
             new RuntimeBuilder(config, log).run("build");
             JibContainerBuilder builder = container(config.output(), application, entrypoint, platform);
             Path stagedTar = imageDirectory.resolve("." + variant + "-" + UUID.randomUUID() + ".tar");
             try {
                 if (target == Target.TAR) Files.createFile(stagedTar);
                 Containerizer containerizer = switch (target) {
-                    case REGISTRY -> Containerizer.to(registry(names.get(i)));
-                    case DOCKER -> Containerizer.to(DockerDaemonImage.named(names.get(i)));
-                    case TAR -> Containerizer.to(TarImage.at(stagedTar).named(names.get(i)));
+                    case REGISTRY -> Containerizer.to(registry(selected.name));
+                    case DOCKER -> Containerizer.to(DockerDaemonImage.named(selected.name));
+                    case TAR -> Containerizer.to(TarImage.at(stagedTar).named(selected.name));
                 };
+                for (String tag : selected.tags) containerizer.withAdditionalTag(tag);
                 builder.containerize(containerizer
                         .setBaseImageLayersCache(imageDirectory.resolve("base-cache"))
                         .setApplicationLayersCache(imageDirectory.resolve("application-cache"))
@@ -98,7 +122,7 @@ final class ImageBuilder {
             } finally {
                 if (target == Target.TAR) Files.deleteIfExists(stagedTar);
             }
-            log.info("Built " + variant + " image: " + names.get(i).toStringWithQualifier()
+            log.info("Built " + variant + " image: " + selected.name.toStringWithQualifier()
                     + (target == Target.TAR ? " (" + imageDirectory.resolve(variant + ".tar") + ")" : ""));
         }
     }
@@ -121,18 +145,82 @@ final class ImageBuilder {
     }
 
     static List<ImageReference> imageNames(String destination) throws Exception {
+        ImageReference reference = destinationReference(destination);
+        List<ImageReference> result = new ArrayList<>();
+        for (String variant : List.of("slim", "full")) result.add(suffixed(reference, variant));
+        return result;
+    }
+
+    static List<Variant> imageNames(Settings settings, Target target) throws Exception {
+        if (!settings.buildSlim && !settings.buildFull) {
+            throw new IllegalArgumentException("At least one of slimjre.buildSlim and slimjre.buildFull must be true");
+        }
+        List<Variant> result = new ArrayList<>();
+        Set<String> references = new HashSet<>();
+        Set<String> serializedReferences = new HashSet<>();
+        for (String variant : List.of("slim", "full")) {
+            boolean slim = variant.equals("slim");
+            if (!(slim ? settings.buildSlim : settings.buildFull)) continue;
+            String explicit = slim ? settings.slimImage : settings.fullImage;
+            ImageReference name;
+            if (explicit != null && !explicit.isBlank()) {
+                name = destinationReference(explicit);
+            } else {
+                if (settings.destination == null || settings.destination.isBlank()) {
+                    throw new IllegalArgumentException("slimjre.to.image is required for " + target
+                            + " unless slimjre." + variant + ".image is set for the enabled variant");
+                }
+                name = suffixed(destinationReference(settings.destination), variant);
+            }
+            Set<String> tags = new LinkedHashSet<>();
+            List<String> aliases = slim ? settings.slimTags : settings.fullTags;
+            if (aliases != null) {
+                for (String tag : aliases) {
+                    if (tag == null || !ImageReference.isValidTag(tag)) {
+                        throw new IllegalArgumentException("Invalid " + variant + " image alias tag: " + tag);
+                    }
+                    tags.add(tag);
+                }
+            }
+            tags.remove(name.getTag().orElse("latest"));
+            Set<String> allTags = new LinkedHashSet<>(tags);
+            allTags.add(name.getTag().orElse("latest"));
+            for (String tag : allTags) {
+                String identity = registryIdentity(name, tag);
+                String serialized = name.withQualifier(tag).toStringWithQualifier();
+                if (!references.add(identity)
+                        || (target != Target.REGISTRY && !serializedReferences.add(serialized))) {
+                    throw new IllegalArgumentException("Slim and full image tags overlap: " + serialized);
+                }
+            }
+            result.add(new Variant(variant, name, tags));
+        }
+        return result;
+    }
+
+    private static String registryIdentity(ImageReference reference, String tag) {
+        String registry = reference.getRegistry().toLowerCase(Locale.ROOT);
+        String repository = reference.getRepository();
+        // Jib normalizes docker.io's host after parsing, too late to add its library/ prefix.
+        if (Set.of("docker.io", "registry-1.docker.io", "index.docker.io", "registry.hub.docker.com").contains(registry)) {
+            registry = "registry-1.docker.io";
+            if (!repository.contains("/")) repository = "library/" + repository;
+        }
+        return registry + "/" + repository + ":" + tag;
+    }
+
+    private static ImageReference destinationReference(String destination) throws Exception {
         ImageReference reference = ImageReference.parse(destination);
         if (reference.isScratch() || reference.getDigest().isPresent()) {
             throw new IllegalArgumentException("Destination must be an image name with a tag, not scratch or a digest");
         }
-        String tag = reference.getTag().orElse("latest");
-        List<ImageReference> result = new ArrayList<>();
-        for (String variant : List.of("slim", "full")) {
-            String suffixed = tag + "-" + variant;
-            if (!ImageReference.isValidTag(suffixed)) throw new IllegalArgumentException("Invalid suffixed image tag: " + suffixed);
-            result.add(reference.withQualifier(suffixed));
-        }
-        return result;
+        return reference;
+    }
+
+    private static ImageReference suffixed(ImageReference reference, String variant) {
+        String tag = reference.getTag().orElse("latest") + "-" + variant;
+        if (!ImageReference.isValidTag(tag)) throw new IllegalArgumentException("Invalid suffixed image tag: " + tag);
+        return reference.withQualifier(tag);
     }
 
     static List<String> entrypoint(Path artifact, String configuredMain, List<String> flags) throws IOException {
@@ -263,7 +351,8 @@ final class ImageBuilder {
         return Jib.from(registry(ImageReference.parse(base)));
     }
 
-    private static void checkImageDirectory(Path directory, List<Path> protectedPaths, List<File> dependencies) throws IOException {
+    private static void checkImageDirectory(Path directory, List<Path> protectedPaths, List<File> dependencies,
+                                            Set<Path> disabledTars) throws IOException {
         for (Path p = directory; p != null; p = p.getParent()) {
             if (Files.isSymbolicLink(p)) throw new IOException("Image output path must not contain symbolic links: " + p);
         }
@@ -276,8 +365,13 @@ final class ImageBuilder {
             }
         }
         if (Files.exists(directory, LinkOption.NOFOLLOW_LINKS)) {
-            try (var paths = Files.walk(directory)) {
-                for (Path path : paths.toList()) {
+            Files.walkFileTree(directory, new SimpleFileVisitor<>() {
+                @Override public FileVisitResult preVisitDirectory(Path path, BasicFileAttributes attributes) {
+                    return disabledTars.contains(path) ? FileVisitResult.SKIP_SUBTREE : FileVisitResult.CONTINUE;
+                }
+
+                @Override public FileVisitResult visitFile(Path path, BasicFileAttributes attributes) throws IOException {
+                    if (disabledTars.contains(path)) return FileVisitResult.CONTINUE;
                     if (Files.isSymbolicLink(path)) throw new IOException("Image output contains a symbolic link: " + path);
                     if (Files.isRegularFile(path)) {
                         for (Path input : inputs) {
@@ -286,16 +380,18 @@ final class ImageBuilder {
                             }
                         }
                     }
+                    return FileVisitResult.CONTINUE;
                 }
-            }
+            });
         }
     }
 
-    private static void checkReports(RuntimeBuilder.Config slim, RuntimeBuilder.Config full) throws IOException {
-        List<Path> reports = List.of(slim.report(), slim.jsonReport(), full.report(), full.jsonReport());
+    private static void checkReports(List<RuntimeBuilder.Config> configs) throws IOException {
+        List<Path> reports = new ArrayList<>();
+        for (RuntimeBuilder.Config config : configs) reports.addAll(List.of(config.report(), config.jsonReport()));
         for (int i = 0; i < reports.size(); i++) {
             Path report = RuntimeBuilder.canonical(reports.get(i));
-            for (Path output : List.of(slim.output(), full.output())) {
+            for (Path output : configs.stream().map(RuntimeBuilder.Config::output).toList()) {
                 if (report.startsWith(RuntimeBuilder.canonical(output))) throw new IOException("Image report overlaps a runtime output: " + report);
             }
             for (int j = 0; j < i; j++) {
