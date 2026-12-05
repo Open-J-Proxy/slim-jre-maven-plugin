@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>org.openjproxy</groupId>
+  <artifactId>slim-jre-maven-plugin</artifactId>
+  <version>0.1.0-SNAPSHOT</version>
+  <packaging>maven-plugin</packaging>
+  <name>Slim JRE Maven Plugin</name>
+  <description>Build a custom Java runtime from application dependencies using jdeps and jlink.</description>
+  <url>https://github.com/Open-J-Proxy/slim-jre-maven-plugin</url>
+  <licenses><license><name>Apache License, Version 2.0</name><url>https://www.apache.org/licenses/LICENSE-2.0.txt</url></license></licenses>
+  <developers><developer><id>open-j-proxy</id><name>Open J Proxy contributors</name></developer></developers>
+  <scm>
+    <connection>scm:git:https://github.com/Open-J-Proxy/slim-jre-maven-plugin.git</connection>
+    <developerConnection>scm:git:ssh://git@github.com/Open-J-Proxy/slim-jre-maven-plugin.git</developerConnection>
+    <url>https://github.com/Open-J-Proxy/slim-jre-maven-plugin</url>
+  </scm>
+  <issueManagement><system>GitHub Issues</system><url>https://github.com/Open-J-Proxy/slim-jre-maven-plugin/issues</url></issueManagement>
+  <properties>
+    <maven.compiler.release>17</maven.compiler.release>
+    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+    <central.autoPublish>true</central.autoPublish>
+    <central.waitUntil>published</central.waitUntil>
+  </properties>
+  <dependencyManagement>
+    <dependencies>
+      <dependency><groupId>com.fasterxml.jackson</groupId><artifactId>jackson-bom</artifactId><version>2.22.3</version><type>pom</type><scope>import</scope></dependency>
+      <!-- Override Jib's transitive Guava to avoid vulnerable deserialization implementations. -->
+      <dependency><groupId>com.google.guava</groupId><artifactId>guava</artifactId><version>33.8.0-jre</version></dependency>
+    </dependencies>
+  </dependencyManagement>
+  <dependencies>
+    <dependency><groupId>com.google.cloud.tools</groupId><artifactId>jib-core</artifactId><version>0.28.3</version></dependency>
+    <dependency><groupId>org.apache.maven</groupId><artifactId>maven-plugin-api</artifactId><version>3.9.9</version><scope>provided</scope></dependency>
+    <dependency><groupId>org.apache.maven</groupId><artifactId>maven-core</artifactId><version>3.9.9</version><scope>provided</scope></dependency>
+    <dependency><groupId>org.apache.maven.plugin-tools</groupId><artifactId>maven-plugin-annotations</artifactId><version>3.13.1</version><scope>provided</scope></dependency>
+    <dependency><groupId>org.junit.jupiter</groupId><artifactId>junit-jupiter</artifactId><version>5.11.4</version><scope>test</scope></dependency>
+  </dependencies>
+  <build>
+    <plugins>
+      <plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-compiler-plugin</artifactId><version>3.13.0</version></plugin>
+      <plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-plugin-plugin</artifactId><version>3.13.1</version><configuration><goalPrefix>slim-jre</goalPrefix></configuration>
+        <executions><execution><id>help-goal</id><goals><goal>helpmojo</goal></goals></execution></executions>
+      </plugin>
+      <plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-surefire-plugin</artifactId><version>3.5.2</version></plugin>
+    </plugins>
+  </build>
+  <profiles>
+    <profile><id>release</id><build><plugins>
+      <plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-source-plugin</artifactId><version>3.3.1</version><executions><execution><id>sources</id><goals><goal>jar-no-fork</goal></goals></execution></executions></plugin>
+      <plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-javadoc-plugin</artifactId><version>3.11.2</version><executions><execution><id>javadoc</id><goals><goal>jar</goal></goals></execution></executions></plugin>
+      <plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-gpg-plugin</artifactId><version>3.2.7</version><executions><execution><id>sign</id><phase>verify</phase><goals><goal>sign</goal></goals></execution></executions></plugin>
+      <plugin><groupId>org.sonatype.central</groupId><artifactId>central-publishing-maven-plugin</artifactId><version>0.7.0</version><extensions>true</extensions><configuration><publishingServerId>central</publishingServerId><autoPublish>${central.autoPublish}</autoPublish><waitUntil>${central.waitUntil}</waitUntil></configuration></plugin>
+    </plugins></build></profile>
+  </profiles>
+</project>
