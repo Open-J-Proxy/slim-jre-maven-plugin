@@ -2,7 +2,7 @@
 
 ## One invocation, two images
 
-After adding the plugin to the application POM, run:
+After adding the plugin and explicitly selecting `fromImage` in the application POM, run:
 
 ```sh
 mvn package slim-jre:dockerBuild
@@ -102,15 +102,85 @@ rely on their original basenames. File contents are unchanged. Only JARs are
 included from `additionalDependenciesDirectory`, not arbitrary configuration
 files or native libraries.
 
+### OJP with a mounted driver directory
+
+To keep OJP's run command short, bake its driver directory and writable log
+paths into the image. For a compatible glibc JDK, use this plugin configuration
+in the OJP server POM (after application packaging):
+
+```xml
+<configuration>
+  <fromImage>gcr.io/distroless/java-base-debian12:nonroot</fromImage>
+  <toImage>rrobetti/ojp:1.0.0</toImage>
+  <additionalDependenciesDirectory>${project.basedir}/ojp-libs</additionalDependenciesDirectory>
+  <jvmFlags>
+    <jvmFlag>-Dojp.server.log.file=/tmp/ojp-logs/ojp-server.log</jvmFlag>
+    <jvmFlag>-Dojp.server.log.fileNamePattern=/tmp/ojp-logs/ojp-server.%d{yyyy-MM-dd}.log</jvmFlag>
+    <jvmFlag>-Duser.home=/tmp</jvmFlag>
+  </jvmFlags>
+  <environment>
+    <OJP_LIBS_PATH>/opt/ojp/ojp-libs</OJP_LIBS_PATH>
+  </environment>
+</configuration>
+```
+
+Provide the actual driver JARs in `ojp-libs` before building. They are included
+in analysis and packaged under `/app/libs`; the configured external loader
+uses the mounted `/opt/ojp/ojp-libs`. The mount and JARs must be readable by
+UID 65532. Do not set a conflicting `-Dojp.libs.path` in `jvmFlags`: it takes
+precedence over the environment variable.
+
+OJP defaults to INFO without a log-level override. To use the requested
+unsuffixed local image name, choose which variant it represents once:
+
+```sh
+docker tag rrobetti/ojp:1.0.0-full rrobetti/ojp:1.0.0
+docker run --rm --name benchmark-ojp --network host \
+  -e OJP_SERVER_SLOWQUERYSEGREGATION_ENABLED=true \
+  -e JAVA_TOOL_OPTIONS=-Dojp.server.logLevel=ERROR \
+  -v "$(pwd)/ojp-libs:/opt/ojp/ojp-libs" \
+  rrobetti/ojp:1.0.0
+```
+
+Run from the directory containing `ojp-libs`. The plugin still generates
+`-slim` and `-full` tags; it does not choose an unsuffixed alias or publish one
+automatically. Alternatively, use either suffixed tag directly.
+The shown `JAVA_TOOL_OPTIONS` deliberately overrides INFO to ERROR without
+changing the baked-in log paths. Omit that option to run at the default INFO.
+The read-write driver mount works; adding `:ro` is preferable when drivers
+do not need to be modified.
+
+Logs and `jdbc:h2:~/test` data under `/tmp` are ephemeral. For persistence,
+mount writable storage and configure the log paths and `user.home` (or an
+explicit H2 data URL) accordingly. No root user or world-writable application
+directory is needed. This example does not reproduce every setting in OJP's
+Dockerfile; test actual database access and enabled integrations in both images.
+
 ## Runtime and platform compatibility
 
-Both variants use `gcr.io/distroless/java-base-debian12:nonroot` by default, with a
-non-root container user `65532:65532`. Despite its name, this base supplies
-Java's native-library dependencies (including zlib), not a Java runtime:
-the plugin adds a runtime from the selected local JDK. Override it
-with `-Dslimjre.from.image=your-compatible-base`; prefer a digest-pinned base
-for reproducible builds. Selecting a base that already contains Java can
-retain an unwanted second runtime in its lower layers.
+Both variants require an explicit `fromImage`, with a non-root container user
+`65532:65532` by default. Select it in the POM or with
+`-Dslimjre.from.image=your-compatible-base`; prefer a digest-pinned base for
+reproducible builds. The plugin adds a runtime from the selected local JDK.
+Selecting a base that already contains Java can retain an unwanted second
+runtime in its lower layers.
+
+Consider **Alpine** for a small musl-based image. You must generate the runtime
+using a matching musl JDK on a compatible Linux environment, with `jdeps`,
+`jlink`, and `jmods` available. Merely selecting Alpine does not convert a
+glibc JDK into a musl JDK. Bare `alpine:3.21` may lack native dependencies:
+prepare a base with those required by your JDK and application, for example:
+
+```dockerfile
+FROM alpine:3.21
+RUN apk add --no-cache zlib libstdc++ ca-certificates
+```
+
+Build and name that base with your normal image tooling, then explicitly
+select it via `fromImage`. These packages are a starting point, not a guarantee
+for every JDK or native application dependency; fonts/AWT may need more.
+For a compatible glibc JDK instead, `gcr.io/distroless/java-base-debian12:nonroot`
+supplies native Java dependencies including zlib, but no Java runtime.
 
 Container builds currently require Linux and a Linux JDK. Match the CPU
 architecture, libc and ABI of the JDK, base image and deployment host. Do not

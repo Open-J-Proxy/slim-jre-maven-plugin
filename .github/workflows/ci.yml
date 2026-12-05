@@ -31,7 +31,7 @@ jobs:
         run: mvn --batch-mode --no-transfer-progress install
       - name: Run both container variants with native zlib
         if: runner.os == 'Linux'
-        run: mvn --batch-mode --no-transfer-progress -Dtest=ImageBuilderTest#defaultBaseRunsBothImagesWithNativeZlib -Dslimjre.test.docker=true test
+        run: mvn --batch-mode --no-transfer-progress -Dtest=ImageBuilderTest#selectedBaseRunsBothImagesWithNativeZlibAndConfiguredLogPaths -Dslimjre.test.docker=true -Dslimjre.test.fromImage=gcr.io/distroless/java-base-debian12:nonroot test
       - name: Generate a runtime and reports
         shell: bash
         run: |

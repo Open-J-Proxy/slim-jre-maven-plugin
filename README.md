@@ -32,6 +32,9 @@ first if needed. Add the plugin to the application's POM:
   <groupId>org.openjproxy</groupId>
   <artifactId>slim-jre-maven-plugin</artifactId>
   <version>0.1.0-SNAPSHOT</version>
+  <configuration>
+    <fromImage>gcr.io/distroless/java-base-debian12:nonroot</fromImage>
+  </configuration>
   <executions>
     <execution>
       <phase>package</phase>
@@ -53,6 +56,11 @@ and `buildTar` (two image tar archives). All three generate the runtimes
 automatically. Configure the image destination for registry builds; see
 [getting started](docs/getting-started.md) and
 [configuration](docs/configuration.md).
+
+Every container build requires an explicit `fromImage`; there is no default.
+The example above suits a compatible glibc JDK. Consider an Alpine-based image
+for a musl JDK, with the required native libraries installed; see
+[base-image selection](docs/docker.md#runtime-and-platform-compatibility).
 
 **Migration:** `build` now creates container images. Use `runtime` for the
 previous runtime-directory-only behavior; `analyse` and `validate` remain

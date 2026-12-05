@@ -194,6 +194,28 @@ class ImageBuilderTest {
         assertFalse(Files.exists(config(List.of()).output()));
     }
 
+    @Test void requiresExplicitBaseBeforeGeneratingRuntimes() throws Exception {
+        for (String base : new String[]{null, "", "  "}) {
+            for (var target : ImageBuilder.Target.values()) {
+                var s = settings("app");
+                var missing = new ImageBuilder.Settings(s.destination(), base, s.mainClass(), s.jvmFlags(),
+                        s.args(), s.environment(), s.user(), s.offline());
+                var error = assertThrows(IllegalArgumentException.class,
+                        () -> new ImageBuilder(config(List.of()), missing, new SystemStreamLog()).build(target));
+                assertTrue(error.getMessage().contains("slimjre.from.image"));
+                assertFalse(Files.exists(config(List.of()).output()));
+                assertFalse(Files.exists(root.resolve("slim-jre-images")));
+            }
+        }
+        for (AbstractImageMojo mojo : List.of(new BuildMojo(), new DockerBuildMojo(), new BuildTarMojo())) {
+            mojo.project = new MavenProject();
+            mojo.toImage = "app";
+            var error = assertThrows(MojoExecutionException.class,
+                    () -> mojo.buildImages(ImageBuilder.Target.TAR));
+            assertTrue(error.getMessage().contains("slimjre.from.image is required"));
+        }
+    }
+
     @Test @EnabledOnOs(OS.LINUX)
     void rejectsCrossVariantReportsAndHardLinkedTarOutputsBeforeGeneratingRuntime() throws Exception {
         var c = config(List.of());
@@ -306,10 +328,14 @@ class ImageBuilderTest {
 
     @Test @EnabledOnOs(OS.LINUX)
     @EnabledIfSystemProperty(named = "slimjre.test.docker", matches = "true")
-    void defaultBaseRunsBothImagesWithNativeZlib() throws Exception {
+    void selectedBaseRunsBothImagesWithNativeZlibAndConfiguredLogPaths() throws Exception {
         Path source = root.resolve("NativeProbe.java");
         Files.writeString(source, "public class NativeProbe { public static void main(String[] args) throws Exception { "
                 + "System.load(\"/lib/\" + System.getProperty(\"os.arch\").replace(\"amd64\", \"x86_64\") + \"-linux-gnu/libz.so.1\"); "
+                + "var log = java.nio.file.Path.of(System.getProperty(\"ojp.server.log.file\")); "
+                + "java.nio.file.Files.createDirectories(log.getParent()); "
+                + "java.nio.file.Files.writeString(log, \"log probe\"); "
+                + "if (!\"/opt/ojp/ojp-libs\".equals(System.getenv(\"OJP_LIBS_PATH\"))) throw new AssertionError(\"driver path\"); "
                 + "byte[] input = \"native-library-smoke-ok\".getBytes(java.nio.charset.StandardCharsets.UTF_8); "
                 + "var bytes = new java.io.ByteArrayOutputStream(); "
                 + "try (var zip = new java.util.zip.GZIPOutputStream(bytes)) { zip.write(input); } "
@@ -324,17 +350,12 @@ class ImageBuilderTest {
             out.write(Files.readAllBytes(root.resolve("NativeProbe.class")));
             out.closeEntry();
         }
-        String base;
-        try (var in = getClass().getResourceAsStream("/META-INF/maven/plugin.xml")) {
-            assertNotNull(in);
-            var matcher = java.util.regex.Pattern.compile("<fromImage[^>]*default-value=\"([^\"]+)\"")
-                    .matcher(new String(in.readAllBytes(), StandardCharsets.UTF_8));
-            assertTrue(matcher.find());
-            base = matcher.group(1);
-        }
+        String base = System.getProperty("slimjre.test.fromImage");
+        assertNotNull(base, "Select a glibc test base with -Dslimjre.test.fromImage");
         String name = "slim-jre-native-test:" + UUID.randomUUID();
-        var settings = new ImageBuilder.Settings(name, base, null, List.of("--enable-native-access=ALL-UNNAMED"), List.of(),
-                Map.of(), "65532:65532", false);
+        var settings = new ImageBuilder.Settings(name, base, null, List.of("--enable-native-access=ALL-UNNAMED",
+                "-Dojp.server.log.file=/tmp/ojp-logs/ojp-server.log"), List.of(),
+                Map.of("OJP_LIBS_PATH", "/opt/ojp/ojp-libs"), "65532:65532", false);
         try {
             new ImageBuilder(config(List.of()), settings, new SystemStreamLog()).build(ImageBuilder.Target.DOCKER);
             for (String variant : List.of("slim", "full")) {

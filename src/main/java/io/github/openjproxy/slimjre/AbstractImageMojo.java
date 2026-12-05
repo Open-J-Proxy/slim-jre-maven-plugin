@@ -13,7 +13,7 @@ public abstract class AbstractImageMojo extends AbstractSlimJreMojo {
     protected String toImage;
 
     /** Linux base image supplying libc and other native runtime dependencies, but no Java runtime. */
-    @Parameter(property = "slimjre.from.image", defaultValue = "gcr.io/distroless/java-base-debian12:nonroot")
+    @Parameter(property = "slimjre.from.image", required = true)
     protected String fromImage;
 
     /** Application main class. Defaults to Main-Class from the application manifest. */
@@ -44,6 +44,9 @@ public abstract class AbstractImageMojo extends AbstractSlimJreMojo {
                     throw new IllegalArgumentException("slimjre.to.image is required for build (registry publication)");
                 }
                 destination = project.getArtifactId() + ":" + project.getVersion();
+            }
+            if (fromImage == null || fromImage.isBlank()) {
+                throw new IllegalArgumentException("slimjre.from.image is required; choose a base compatible with the selected JDK");
             }
             ImageBuilder.Settings settings = new ImageBuilder.Settings(destination, fromImage, mainClass,
                     jvmFlags, args, environment, user, session != null && session.isOffline());

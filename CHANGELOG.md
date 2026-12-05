@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Require explicit `fromImage` selection for container goals; document Alpine
+  compatibility and OJP's baked-in driver, logging, and data-path configuration.
+
 - Build paired `-slim` and `-full` container images through Jib Core using
   `build`, `dockerBuild`, and `buildTar`. Runtime-only generation moves to
   `runtime`; application JARs remain unchanged.

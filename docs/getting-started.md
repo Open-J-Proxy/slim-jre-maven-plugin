@@ -25,6 +25,9 @@ Add the plugin to the application project's `pom.xml`:
       <groupId>org.openjproxy</groupId>
       <artifactId>slim-jre-maven-plugin</artifactId>
       <version>0.1.0-SNAPSHOT</version>
+      <configuration>
+        <fromImage>gcr.io/distroless/java-base-debian12:nonroot</fromImage>
+      </configuration>
     </plugin>
   </plugins>
 </build>
@@ -42,6 +45,10 @@ generates the slim runtime, generates a full runtime from the same JDK's
 complete module set, then builds the two images. Container goals currently
 require Linux and a matching Linux JDK; Docker must be running for `dockerBuild`.
 The original application JAR is not renamed or minimized.
+
+`fromImage` is required: choose a base matching your selected JDK. The example
+uses a glibc base. Alpine is an alternative for a musl JDK, provided its native
+dependencies are installed; see [base-image selection](docker.md#runtime-and-platform-compatibility).
 
 To run this automatically during `mvn package`, add an execution to the plugin:
 

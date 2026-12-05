@@ -81,7 +81,7 @@ The following apply to `build`, `dockerBuild`, and `buildTar`:
 | Parameter | Property | Default / purpose |
 | --- | --- | --- |
 | `toImage` | `slimjre.to.image` | Required for registry publication; otherwise `${project.artifactId}:${project.version}`. Output tags receive `-slim` and `-full`. |
-| `fromImage` | `slimjre.from.image` | `gcr.io/distroless/java-base-debian12:nonroot`; common Linux base with Java's native-library dependencies, but no Java runtime, for both images. |
+| `fromImage` | `slimjre.from.image` | Required; no default. Choose a Linux base compatible with the selected JDK and its native dependencies. Used for both images. |
 | `mainClass` | `slimjre.mainClass` | Manifest `Main-Class`; set explicitly if the application has no executable manifest. |
 | `jvmFlags` | POM list | JVM arguments for the container launcher. |
 | `args` | POM list | Application arguments in the container. |
