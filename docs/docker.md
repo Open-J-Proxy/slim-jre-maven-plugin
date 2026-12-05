@@ -30,7 +30,7 @@ repository. Those tags point to the same image, not separately generated copies.
 
 ```xml
 <configuration>
-  <fromImage>gcr.io/distroless/java-base-debian12:nonroot</fromImage>
+  <fromImage>alpine:3.21</fromImage>
   <buildSlim>true</buildSlim>
   <buildFull>false</buildFull>
   <slimImage>registry.example.com/team/app:1.0</slimImage>
@@ -39,6 +39,8 @@ repository. Those tags point to the same image, not separately generated copies.
 ```
 
 For example, `-Dslimjre.buildFull=false` skips the full runtime and image.
+The Alpine example requires a compatible musl JDK and native libraries; see
+[runtime and platform compatibility](#runtime-and-platform-compatibility).
 Both switches default to `true`; disabling both is an error. Existing outputs
 of disabled variants are not deleted. The options apply to Docker, registry
 and tar goals; each enabled variant's tar archive contains all its tags.
@@ -128,12 +130,14 @@ files or native libraries.
 ### OJP with a mounted driver directory
 
 To keep OJP's run command short, bake its driver directory and writable log
-paths into the image. For a compatible glibc JDK, use this plugin configuration
-in the OJP server POM (after application packaging):
+paths into the image. This example selects `alpine:3.21`, matching the runtime
+base in OJP's Dockerfile. Run the build in a compatible musl environment with
+a musl JDK containing `jdeps`, `jlink`, and `jmods`. Use this plugin
+configuration in the OJP server POM (after application packaging):
 
 ```xml
 <configuration>
-  <fromImage>gcr.io/distroless/java-base-debian12:nonroot</fromImage>
+  <fromImage>alpine:3.21</fromImage>
   <toImage>rrobetti/ojp:1.0.0</toImage>
   <buildSlim>true</buildSlim>
   <buildFull>true</buildFull>
@@ -148,9 +152,25 @@ in the OJP server POM (after application packaging):
   </jvmFlags>
   <environment>
     <OJP_LIBS_PATH>/opt/ojp/ojp-libs</OJP_LIBS_PATH>
+    <JDK_JAVA_OPTIONS>-XX:+UseG1GC -Duser.timezone=UTC</JDK_JAVA_OPTIONS>
   </environment>
 </configuration>
 ```
+
+The plugin does **not** run the Dockerfile's `eclipse-temurin:25-jdk-alpine`
+build stages or obtain Java from `fromImage`. It uses the local selected JDK
+(`jdkHome`, Maven toolchain, or Maven's JDK). The supplied OJP Dockerfile states
+that its JDK distribution lacks `jmods` and copies that JDK for the full image.
+The plugin instead links both runtimes from `jmods`, so that distribution is
+not a drop-in build JDK for the plugin, even with `buildFull=false`.
+Select a compatible musl JDK with `jmods`; do not copy glibc `jmods` into it.
+
+Bare Alpine must contain every native library required by the generated
+runtime and application. If it does not, use a prepared Alpine 3.21-based
+image as described below; the plugin cannot execute `apk add` during image
+assembly. A Linux glibc build machine/JDK cannot simply be switched to Alpine
+by changing `fromImage`. This example is configuration guidance, not a
+verified replacement of the entire OJP Dockerfile.
 
 Provide the actual driver JARs in `ojp-libs` before building. They are included
 in analysis and packaged under `/app/libs`; the configured external loader
@@ -212,7 +232,8 @@ RUN apk add --no-cache zlib libstdc++ ca-certificates
 ```
 
 Build and name that base with your normal image tooling, then explicitly
-select it via `fromImage`. These packages are a starting point, not a guarantee
+select it via `fromImage` instead of bare `alpine:3.21` in the examples.
+These packages are a starting point, not a guarantee
 for every JDK or native application dependency; fonts/AWT may need more.
 For a compatible glibc JDK instead, `gcr.io/distroless/java-base-debian12:nonroot`
 supplies native Java dependencies including zlib, but no Java runtime.

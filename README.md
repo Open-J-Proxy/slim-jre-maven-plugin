@@ -33,7 +33,7 @@ first if needed. Add the plugin to the application's POM:
   <artifactId>slim-jre-maven-plugin</artifactId>
   <version>0.1.0-SNAPSHOT</version>
   <configuration>
-    <fromImage>gcr.io/distroless/java-base-debian12:nonroot</fromImage>
+    <fromImage>alpine:3.21</fromImage>
   </configuration>
   <executions>
     <execution>
@@ -63,8 +63,10 @@ See [the OJP example](docs/docker.md#ojp-with-a-mounted-driver-directory) for
 an unsuffixed slim tag, a `-slim` alias and a `-full` image in one build.
 
 Every container build requires an explicit `fromImage`; there is no default.
-The example above suits a compatible glibc JDK. Consider an Alpine-based image
-for a musl JDK, with the required native libraries installed; see
+The example above requires a compatible musl JDK with `jmods`, running in a
+compatible build environment. Bare Alpine must supply all native libraries
+required by that JDK and application; use a prepared Alpine-based image if
+needed. A glibc JDK cannot be used with this example; see
 [base-image selection](docs/docker.md#runtime-and-platform-compatibility).
 
 **Migration:** `build` now creates container images. Use `runtime` for the
