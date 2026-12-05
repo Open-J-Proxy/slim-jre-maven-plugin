@@ -224,7 +224,7 @@ class ImageBuilderTest {
     }
 
     @Test @EnabledOnOs(OS.LINUX)
-    void slimOnlyWithMissingJmodsValidatesOnlySlimAndLeavesFullOutputsUntouched() throws Exception {
+    void missingJmodsFailsWithRepairInstructionsForEveryVariantAndLeavesOutputsUntouched() throws Exception {
         Path jdk = Files.createDirectories(root.resolve("jdk"));
         Path bin = Files.createDirectories(jdk.resolve("bin"));
         Files.createSymbolicLink(bin.resolve("java"), Path.of(System.getProperty("java.home"), "bin", "java"));
@@ -241,18 +241,25 @@ class ImageBuilderTest {
                 c.excludeHeaderFiles(), c.bindServices(), c.validateApplication(),
                 c.applicationArguments(), c.applicationEnvironment());
         for (var target : ImageBuilder.Target.values()) {
-            var error = assertThrows(IOException.class, () -> new ImageBuilder(missingJmods,
+            for (var selected : List.of(
                     settings(null, true, false, "ojp:slim", "invalid disabled name",
-                            List.of(), List.of("invalid disabled tag")), new SystemStreamLog()).build(target));
-            assertEquals("JDK jmods directory not found: " + jdk, error.getMessage(),
-                    "Slim configuration must fail validation, not fullConfig's jmods enumeration");
-            assertEquals("keep full", Files.readString(full.resolve("important.txt")));
-            assertEquals("keep full report", Files.readString(root.resolve("report-full.txt")));
-            assertTrue(Files.isSameFile(images.resolve("full.tar"), artifact));
-            assertFalse(Files.exists(c.output()));
-            assertFalse(Files.exists(c.report()));
-            assertFalse(Files.exists(c.jsonReport()));
-            assertFalse(Files.exists(images.resolve("slim.tar")));
+                            List.of(), List.of("invalid disabled tag")),
+                    settings(null, false, true, "invalid disabled name", "ojp:full",
+                            List.of("invalid disabled tag"), List.of()),
+                    settings("ojp", true, true, null, null, List.of(), List.of()))) {
+                var error = assertThrows(IOException.class, () -> new ImageBuilder(missingJmods,
+                        selected, new SystemStreamLog()).build(target));
+                assertTrue(error.getMessage().startsWith("JDK jmods directory not found: " + jdk),
+                        "JDK validation must fail before fullConfig's jmods enumeration");
+                assertTrue(error.getMessage().contains("slimjre.jdkHome"));
+                assertEquals("keep full", Files.readString(full.resolve("important.txt")));
+                assertEquals("keep full report", Files.readString(root.resolve("report-full.txt")));
+                assertTrue(Files.isSameFile(images.resolve("full.tar"), artifact));
+                assertFalse(Files.exists(c.output()));
+                assertFalse(Files.exists(c.report()));
+                assertFalse(Files.exists(c.jsonReport()));
+                assertFalse(Files.exists(images.resolve("slim.tar")));
+            }
         }
     }
 
@@ -283,9 +290,11 @@ class ImageBuilderTest {
     @Test void rejectsNonLinuxAndMismatchedOrNonElfJdks() throws Exception {
         Path java = root.resolve("java");
         Files.writeString(java, "not an ELF executable");
-        assertThrows(IllegalArgumentException.class, () -> ImageBuilder.platform(java, "Mac OS X", "aarch64"));
+        var host = assertThrows(IllegalArgumentException.class, () -> ImageBuilder.platform(java, "Mac OS X", "aarch64"));
+        assertTrue(host.getMessage().contains("run Maven in Linux"));
         assertThrows(IllegalArgumentException.class, () -> ImageBuilder.platform(java, "Windows 11", "amd64"));
-        assertThrows(IllegalArgumentException.class, () -> ImageBuilder.platform(java, "Linux", "riscv64"));
+        var arch = assertThrows(IllegalArgumentException.class, () -> ImageBuilder.platform(java, "Linux", "riscv64"));
+        assertTrue(arch.getMessage().contains("amd64 or arm64"));
         Path fake = root.resolve("java");
         Files.writeString(fake, "#!/bin/sh\n");
         assertThrows(IllegalArgumentException.class, () -> ImageBuilder.platform(fake, "Linux", "amd64"));
@@ -293,7 +302,9 @@ class ImageBuilderTest {
         elf[0] = 0x7f; elf[1] = 'E'; elf[2] = 'L'; elf[3] = 'F'; elf[4] = 2; elf[5] = 1; elf[18] = 62;
         Files.write(fake, elf);
         assertEquals("amd64", ImageBuilder.platform(fake, "Linux", "x86_64").getArchitecture());
-        assertThrows(IllegalArgumentException.class, () -> ImageBuilder.platform(fake, "Linux", "aarch64"));
+        var mismatch = assertThrows(IllegalArgumentException.class, () -> ImageBuilder.platform(fake, "Linux", "aarch64"));
+        assertTrue(mismatch.getMessage().contains("slimjre.jdkHome"));
+        assertTrue(mismatch.getMessage().contains("Linux arm64 JDK"));
         elf[18] = (byte) 183;
         Files.write(fake, elf);
         assertEquals("arm64", ImageBuilder.platform(fake, "Linux", "aarch64").getArchitecture());
@@ -479,8 +490,15 @@ class ImageBuilderTest {
         Path images = Files.createDirectories(root.resolve("slim-jre-images"));
         Files.createSymbolicLink(images.resolve("slim.tar"), artifact);
         byte[] original = Files.readAllBytes(artifact);
+        StringBuilder warnings = new StringBuilder();
+        var log = new SystemStreamLog() {
+            @Override public void warn(CharSequence content) { warnings.append(content).append('\n'); }
+        };
         new ImageBuilder(c, settings(null, false, true, "bad name", "ojp:full",
-                List.of("bad tag"), List.of("latest-full")), new SystemStreamLog()).build(ImageBuilder.Target.TAR);
+                List.of("bad tag"), List.of("latest-full")), log).build(ImageBuilder.Target.TAR);
+        assertTrue(warnings.toString().contains("libc and native libraries are not verified"));
+        assertTrue(warnings.toString().contains("Alpine needs a musl JDK, not glibc"));
+        assertTrue(warnings.toString().contains("fromImage"));
         assertEquals(Set.of("ojp:full", "ojp:latest-full"), repoTags(images.resolve("full.tar")));
         assertEquals("keep slim", Files.readString(slim.resolve("important.txt")));
         assertTrue(Files.isSymbolicLink(c.report()));

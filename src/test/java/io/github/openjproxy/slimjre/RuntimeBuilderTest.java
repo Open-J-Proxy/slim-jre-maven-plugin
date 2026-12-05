@@ -51,6 +51,29 @@ class RuntimeBuilderTest {
     private RuntimeBuilder builder(RuntimeBuilder.Config config) throws IOException { return new RuntimeBuilder(config, new SystemStreamLog()); }
     private Path jdk(int version) { return Path.of("/usr/lib/jvm/temurin-" + version + "-jdk-amd64"); }
 
+    @Test void missingJdkComponentsFailBeforeWritingWithRepairInstructions() throws Exception {
+        Path jdk = Files.createDirectories(root.resolve("incomplete-jdk"));
+        var c = config(jdk, List.of(), List.of(), false, false, 2);
+        var missing = assertThrows(IOException.class, () -> builder(c).run("build"));
+        assertTrue(missing.getMessage().contains("jmods directory not found"));
+        assertTrue(missing.getMessage().contains("slimjre.jdkHome"));
+        Files.createDirectories(jdk.resolve("jmods"));
+        Path bin = Files.createDirectories(jdk.resolve("bin"));
+        String suffix = System.getProperty("os.name").toLowerCase(java.util.Locale.ROOT).contains("windows") ? ".exe" : "";
+        for (String tool : List.of("java", "jdeps", "jlink")) {
+            missing = assertThrows(IOException.class, () -> builder(c).run("build"));
+            assertTrue(missing.getMessage().contains(tool + suffix));
+            assertTrue(missing.getMessage().contains("Maven JDK toolchain"));
+            assertTrue(missing.getMessage().contains("executable permissions"));
+            assertFalse(Files.exists(c.output()));
+            assertFalse(Files.exists(c.report()));
+            assertFalse(Files.exists(c.jsonReport()));
+            Files.copy(Path.of(System.getProperty("java.home"), "bin", tool + suffix), bin.resolve(tool + suffix));
+            assertTrue(bin.resolve(tool + suffix).toFile().setExecutable(true));
+        }
+        builder(c).validateConfiguration("build");
+    }
+
     @Test void analyzesAndRejectsTransitiveExclusionsAndUnknownModules() throws Exception {
         RuntimeBuilder.Config c = config(Path.of(System.getProperty("java.home")), List.of("java.net.http"), List.of(), false, false, 2);
         builder(c).run("analyse");

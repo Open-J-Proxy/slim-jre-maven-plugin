@@ -89,7 +89,7 @@ final class RuntimeBuilder {
             throw new IllegalArgumentException("timeoutSeconds must be positive and compression must be 0, 1, or 2");
         }
         if (!goal.equals("validate") && !Files.isRegularFile(artifact)) throw new IOException("Application artifact not found: " + artifact);
-        if (!goal.equals("validate") && !Files.isDirectory(jdk.resolve("jmods"))) throw new IOException("JDK jmods directory not found: " + jdk);
+        if (!goal.equals("validate")) validateJdk(goal);
         if (output.getParent() == null || output.equals(build) || build.startsWith(output)
                 || artifact.startsWith(output) || jdk.startsWith(output) || report.startsWith(output)
                 || jsonReport.startsWith(output) || report.equals(jsonReport)
@@ -114,6 +114,16 @@ final class RuntimeBuilder {
         checkReport(jsonReport);
         modules(c.add);
         modules(c.exclude);
+    }
+
+    void validateJdk(String goal) throws IOException {
+        if (!Files.isDirectory(jdk.resolve("jmods"))) {
+            throw new IOException("JDK jmods directory not found: " + jdk
+                    + "; install a full JDK 17+ with jmods and select it using slimjre.jdkHome or a Maven JDK toolchain");
+        }
+        tool("java");
+        tool("jdeps");
+        if (goal.equals("build")) tool("jlink");
     }
 
     private void execute(boolean generate, Set<String> add, Set<String> exclude) throws Exception {
@@ -472,7 +482,10 @@ final class RuntimeBuilder {
     }
     private Path tool(String name) throws IOException {
         Path tool = jdk.resolve("bin").resolve(executable(name));
-        if (!Files.isRegularFile(tool) || !Files.isExecutable(tool)) throw new IOException("JDK tool not executable: " + tool);
+        if (!Files.isRegularFile(tool) || !Files.isExecutable(tool)) {
+            throw new IOException("JDK tool missing or not executable: " + tool
+                    + "; install a full JDK 17+ and select it using slimjre.jdkHome or a Maven JDK toolchain; check executable permissions");
+        }
         return tool;
     }
     private static String executable(String name) {

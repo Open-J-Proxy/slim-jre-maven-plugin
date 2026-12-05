@@ -1,19 +1,15 @@
 # Security
 
-The plugin runs local JDK tools and packages application artifacts into images.
-Treat build inputs, JDKs and base images as part of your trust boundary.
+Trust build inputs, local JDKs and base images: the plugin executes JDK tools
+and packages application artifacts.
 
 ## How do I report a vulnerability privately?
 
-Please do not publish exploitable details in an issue, pull request, or public
-discussion. Use the repository's **Security → Advisories → Report a
-vulnerability** feature if it is enabled. Otherwise, contact a repository
-maintainer privately through a channel available on their GitHub profile.
-Include the affected version, a minimal reproducer, impact, and any suggested
-mitigation. Do not include production secrets or private application data.
-
-The maintainers will assess reports and coordinate disclosure and a fix as
-resources permit. No response-time or support guarantee is implied.
+Do not post exploitable details publicly. Use **Security → Advisories → Report
+a vulnerability** if enabled; otherwise contact a maintainer privately through
+their GitHub profile. Include affected version, reproducer, impact and mitigation,
+without production secrets or private data. Maintainers coordinate fixes and
+disclosure as resources permit; no response-time/support guarantee is implied.
 
 ## What should I check before building or publishing?
 
@@ -27,16 +23,10 @@ resources permit. No response-time or support guarantee is implied.
   is not proof of completeness; see
   [validation limitations](docs/troubleshooting.md#runtime-builds-but-the-application-fails).
 
-<details>
-<summary>Image contents and operational risks</summary>
+## Operational risks
 
-The plugin analyzes artifacts and invokes local JDK tools during the Maven
-build. Application execution during validation is opt-in and may cause side
-effects; use an appropriate test environment.
-Container builds download base images and can publish application artifacts to
-a registry. Publishing multiple variants is not atomic; check actual registry
-state after a partial failure.
-Full images contain more modules and tools than slim images and may have a
-larger attack surface. Neither variant supplies missing third-party libraries.
-
-</details>
+Opt-in application validation can have side effects; use a test environment.
+Container builds download bases and may publish application artifacts.
+Multi-variant publication is not atomic: inspect registry state after failure.
+Full JREs include more modules and may have a larger attack surface; neither
+variant supplies missing third-party libraries.

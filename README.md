@@ -1,36 +1,38 @@
 # Slim JRE Maven Plugin
 
-Build two runnable container images in one Maven invocation: a `-slim` image
-with a tailored Java runtime and a `-full` image with the selected JDK's complete
-module set. Image assembly uses Jib Core; no Dockerfile is required. The plugin
-uses the JDK's `jdeps` and `jlink` tools to generate the runtimes.
-Your application classes and dependency JARs stay unchanged. Both variants are
-enabled by default; `buildSlim`/`buildFull` skip either branch.
+Build two container images in one Maven invocation:
+
+- **Slim:** a custom slim JRE with detected and explicitly added JDK modules.
+- **Full:** a full JRE linked from **all modules in the selected JDK's `jmods`**,
+  not a copied JDK installation.
+
+Both use `jdeps`, `jlink` and Jib Core; no Dockerfile is required.
+Application JARs stay unchanged. Both variants are enabled by default.
 
 ```mermaid
 flowchart LR
-    App["Packaged application + selected local JDK + compatible base"] --> Plugin["Slim JRE plugin"]
-    Plugin --> Slim["Slim image: selected Java modules"]
-    Plugin --> Full["Full image: all modules in that JDK's jmods"]
+    App["Application"] --> Plugin["Plugin"]
+    Plugin --> Slim["App + slim JRE"]
+    Plugin --> Full["App + full JRE"]
 ```
 
-Static analysis is not an application test. Test the actual images, especially
-reflection, service loading and database access; see
-[validation and limitations](docs/troubleshooting.md#runtime-builds-but-the-application-fails).
+Test both images: static analysis and launcher checks do not prove application
+correctness. See [limitations](docs/troubleshooting.md#runtime-builds-but-the-application-fails).
 
 ## How do I build my first images?
 
-Use `org.openjproxy:slim-jre-maven-plugin:0.1.0-SNAPSHOT` in the application
-project. The snapshot may not be published: install it locally from source
-first if needed; [getting started](docs/getting-started.md) walks through setup.
+Use a released version from Maven Central (`0.1.0` shown).
 
-Before using this Alpine example, you need Maven 3.9.9+ running on Java 17+,
-a packaged executable application and a **full musl JDK 17+** with `jdeps`,
-`jlink` and `jmods`, on a compatible Linux build environment. The JDK, base
-and deployment must match CPU architecture and C library/ABI. Bare Alpine
-must supply the native libraries required by your JDK and application; use a
-[prepared compatible base](docs/docker.md#runtime-and-platform-compatibility)
-if necessary. A glibc JDK cannot use this Alpine example. Docker must be running.
+Prerequisites for this Alpine example:
+
+- Maven 3.9.9+ running on Java 17+.
+- A packaged executable application JAR.
+- Linux with an **Alpine-compatible (musl) full JDK 17+** containing `jdeps`,
+  `jlink` and `jmods`.
+- The JDK and base image must use the same CPU architecture.
+- Alpine needs the JDK's and application's native libraries; see
+  [base preparation](docs/docker.md#runtime-and-platform-compatibility).
+- A running Docker daemon for `dockerBuild`.
 
 Add this plugin inside the application POM's `<build><plugins>`:
 
@@ -38,7 +40,7 @@ Add this plugin inside the application POM's `<build><plugins>`:
 <plugin>
   <groupId>org.openjproxy</groupId>
   <artifactId>slim-jre-maven-plugin</artifactId>
-  <version>0.1.0-SNAPSHOT</version>
+  <version>0.1.0</version>
   <configuration>
     <fromImage>alpine:3.21</fromImage>
   </configuration>
@@ -51,16 +53,12 @@ Add this plugin inside the application POM's `<build><plugins>`:
 </plugin>
 ```
 
-For an executable application JAR, build both local Docker images with one
-command:
-
 ```sh
 mvn package
 ```
 
-This loads `<artifactId>:<version>-slim` and `-full`. Run both with your real
-application settings before deploying. Put this execution after any Boot or
-Shade repackaging plugin. Without the execution, use
+This loads `<artifactId>:<version>-slim` and `-full`. Put this execution after
+Boot or Shade repackaging. Without the execution, use
 `mvn package slim-jre:dockerBuild`.
 
 ## What should I read next?
@@ -73,8 +71,7 @@ Shade repackaging plugin. Without the execution, use
 | How do I package and test a Boot application? | [Spring Boot](docs/spring-boot.md) |
 | Why did analysis, startup or publication fail? | [Troubleshooting](docs/troubleshooting.md) |
 | What does each option do? | [Configuration reference](docs/configuration.md) |
-| How do analysis, linking, safety and caching work? | [Architecture](docs/architecture.md) |
-| How do I measure size and startup? | [Benchmark details](docs/architecture.md#how-can-i-measure-the-result) |
+| How do analysis, caching and measurement work? | [Architecture](docs/architecture.md) |
 | How do I contribute, report a vulnerability or release? | [Contributing](CONTRIBUTING.md), [security](SECURITY.md), [releasing](docs/releasing.md) |
 | What changed? | [Changelog](CHANGELOG.md) |
 

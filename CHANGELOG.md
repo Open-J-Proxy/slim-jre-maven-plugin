@@ -1,18 +1,11 @@
 # Changelog
 
-Changes are listed newest first. For current setup and limitations, start with
-the [README](README.md).
+Newest first; see [README](README.md) for usage.
 
 ## Unreleased
 
-- Configure exact slim/full image names and extra tags, or disable either
-  variant. OJP can publish unsuffixed slim, `-slim`, and `-full` tags in one build.
-
-- Require explicit `fromImage` selection for container goals; document Alpine
-  compatibility and OJP's baked-in driver, logging, and data-path configuration.
-
-- Build paired `-slim` and `-full` container images through Jib Core using
-  `build`, `dockerBuild`, and `buildTar`. Runtime-only generation moves to
-  `runtime`; application JARs remain unchanged.
-- Initial development of a Maven plugin for creating custom Java runtimes with
-  JDK tooling.
+- Slim/full image names, aliases and variant switches; OJP three-tag configuration.
+- Required `fromImage`; platform guidance and OJP driver/log/data paths.
+- Paired JRE images via Jib Core: `build`, `dockerBuild`, `buildTar`.
+  Runtime-only generation moves to `runtime`; application JARs remain unchanged.
+- Initial custom-runtime generation with JDK tools.

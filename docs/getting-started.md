@@ -2,29 +2,17 @@
 
 ## What do I need before building?
 
-Use Maven 3.9.9 or later on Java 17 or later, and a full local JDK 17 or later
-containing `jdeps`, `jlink`, and `jmods`. Check `mvn -version` and
-`java -version`. The JDK used to generate the runtime must match the target
-operating system, architecture and C library/ABI; see
-[platform compatibility](docker.md#runtime-and-platform-compatibility).
+- Maven 3.9.9+ running on Java 17+.
+- A full local JDK 17+ containing `jdeps`, `jlink` and `jmods`.
+- For containers, Linux and a compatible JDK/base/deployment platform.
 
-The current coordinates are
-`org.openjproxy:slim-jre-maven-plugin:0.1.0-SNAPSHOT`. A snapshot is not
-necessarily published. To use the current source locally, run `mvn install` in
-this repository, then use the same local Maven repository for the application.
-This builds and installs the plugin; it does not publish a release.
+Check `mvn -version`; see [base selection](docker.md#runtime-and-platform-compatibility).
+Use a released version from Maven Central (`0.1.0` shown).
 
 ## How do I build both container images?
 
-For the example below, run on Linux with a **musl JDK containing `jdeps`,
-`jlink` and `jmods`**, compatible with Alpine 3.21 and the target CPU
-architecture. Bare Alpine must contain every native library required by that
-JDK and application; select a prepared Alpine-based image if needed.
-A glibc JDK is not compatible with this example. `fromImage` is required and
-has no default; see [base selection](docker.md#runtime-and-platform-compatibility).
-Start the Docker daemon for `dockerBuild`.
-
-Add the plugin to the application project's `pom.xml`:
+The Alpine example requires a musl JDK and all necessary native libraries in
+the base, not a glibc JDK. Start Docker and add this to the application's POM:
 
 ```xml
 <build>
@@ -32,7 +20,7 @@ Add the plugin to the application project's `pom.xml`:
     <plugin>
       <groupId>org.openjproxy</groupId>
       <artifactId>slim-jre-maven-plugin</artifactId>
-      <version>0.1.0-SNAPSHOT</version>
+      <version>0.1.0</version>
       <configuration>
         <fromImage>alpine:3.21</fromImage>
       </configuration>
@@ -41,25 +29,14 @@ Add the plugin to the application project's `pom.xml`:
 </build>
 ```
 
-For an executable JAR, package the application and create both images in one
-Maven invocation:
-
 ```sh
 mvn package slim-jre:dockerBuild
 ```
 
-There is no separate runtime-generation command or Dockerfile. The plugin
-generates the slim runtime, generates a full runtime from the same JDK's
-complete module set, then builds the two images. Container goals currently
-require Linux and a matching Linux JDK; Docker must be running for `dockerBuild`.
-The original application JAR is not renamed or minimized.
-
-Both variants are enabled by default. Select them with `buildSlim`/`buildFull`,
-override names with `slimImage`/`fullImage`, and add aliases with
-`slimTags`/`fullTags`; see [image naming](docker.md#choose-names-tags-and-variants).
-
-Run both images with representative application settings; see
-[running images](docker.md#one-invocation-two-images).
+Both images are built by default: a custom slim JRE and a full JRE linked from
+the selected JDK's entire module set. Application JARs remain unchanged.
+See [naming and variants](docker.md#choose-names-tags-and-variants), then
+[run both images](docker.md#one-invocation-two-images).
 
 ## How do I make image generation part of packaging?
 
@@ -77,20 +54,13 @@ To run this automatically during `mvn package`, add an execution to the plugin:
 </executions>
 ```
 
-Declare it after any plugin that repackages the application, such as Spring
-Boot or Shade, so image generation sees the final artifact. Merely declaring a
-Maven plugin does not bind its goals. Do not bind a registry-publishing goal
-unless publishing on every build is intended.
-
-Use `build` to publish both images to a registry, or `buildTar` to write two
-image archives without a Docker daemon. Base-image pulls still need network
-access. See [container usage](docker.md) for destinations, tags, credentials,
-and launch configuration.
+Declare it after Boot or Shade repackaging. Plugin declaration alone does not
+bind a goal. Only bind registry publication if every build should publish.
+For registry or daemonless tar builds, see [container targets](jib.md).
 
 ## What if I only need a runtime or analysis report?
 
-The former `build` behavior is available as `runtime`. These goals do not
-assemble or publish containers:
+These goals do not assemble or publish containers:
 
 ```sh
 mvn package slim-jre:analyse
@@ -98,19 +68,12 @@ mvn package slim-jre:runtime
 mvn slim-jre:validate
 ```
 
-By default, the slim runtime is placed in `target/slim-jre`, and analysis
-reports are written to `target/slim-jre-report.txt` and
-`target/slim-jre-report.json`. The validation goal checks the runtime, not the
-application, unless application execution is explicitly enabled. Examine the
-reports and test your application with that runtime; neither a successful build
-nor a launcher check proves application correctness. For available options,
-see [configuration](configuration.md).
+Defaults: `target/slim-jre`, `target/slim-jre-report.txt` and
+`target/slim-jre-report.json`. Validation checks the launcher/modules, not
+application correctness; see [configuration](configuration.md).
 
-<details>
-<summary>Show the plugin's own parameter descriptions</summary>
+For parameter help:
 
 ```sh
-mvn org.openjproxy:slim-jre-maven-plugin:0.1.0-SNAPSHOT:help -Ddetail=true
+mvn org.openjproxy:slim-jre-maven-plugin:0.1.0:help -Ddetail=true
 ```
-
-</details>

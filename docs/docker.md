@@ -2,42 +2,26 @@
 
 ## One invocation, two images
 
-First [install and configure the plugin](getting-started.md), package an
-executable JAR (or configure `mainClass`), and start Docker. Container goals
-require Linux and a full local JDK with `jdeps`, `jlink` and `jmods`, matching
-the base's CPU architecture and libc/ABI. Explicitly select `fromImage`;
-Alpine requires a musl JDK and all required native libraries, not a glibc JDK.
-See [base selection](#runtime-and-platform-compatibility) before building.
-
-Then run:
+[Configure the plugin](getting-started.md), package an executable JAR (or set
+`mainClass`), choose a [compatible base/JDK](#runtime-and-platform-compatibility)
+and start Docker:
 
 ```sh
 mvn package slim-jre:dockerBuild
-```
-
-For a project with artifact ID `my-app` and version `1.0`, this loads
-`my-app:1.0-slim` and `my-app:1.0-full` into the local Docker daemon. Both
-images have an application entrypoint:
-
-```sh
 docker run --rm my-app:1.0-slim
 docker run --rm my-app:1.0-full
 ```
 
-No separate `analyse` or `runtime` invocation is required. To make
-`mvn package` alone generate both images, configure the execution shown in
-[getting started](getting-started.md).
+For artifact ID `my-app`, version `1.0`, both images include the application
+entrypoint. No separate runtime generation is needed. Test both with real settings.
 
 ## Choose names, tags and variants
 
-By default both variants are enabled. Override their exact references with
-`slimImage` and `fullImage`; no suffix is added to these explicit names.
-Use `slimTags` and `fullTags` for additional bare tags in the respective
-repository. Those tags point to the same image, not separately generated copies.
+Both variants default to enabled. `slimImage`/`fullImage` override exact names
+without adding a suffix; `slimTags`/`fullTags` add bare tags in that variant's
+repository, pointing to the same image.
 
-The Alpine snippet below requires the compatible musl JDK with tools and
-`jmods` described above, plus every native library required by that JDK and
-application in the base. Use a prepared Alpine-based image when necessary.
+This example requires an Alpine-compatible musl JDK and native dependencies:
 
 ```xml
 <configuration>
@@ -49,132 +33,76 @@ application in the base. Use a prepared Alpine-based image when necessary.
 </configuration>
 ```
 
-For example, `-Dslimjre.buildFull=false` skips the full runtime and image.
-Both switches default to `true`; disabling both is an error. Existing outputs
-of disabled variants are not deleted. The options apply to Docker, registry
-and tar goals; each enabled variant's tar archive contains all its tags.
+At least one variant must be enabled. `-Dslimjre.buildFull=false` skips full;
+disabled outputs are left untouched. These settings apply to all container goals.
 
 ## Registry and archive targets
-
-Keep the same compatible JDK and explicit base configuration. Registry builds
-need a destination and permission to publish; authenticate with Docker's
-external configuration/credential helpers first. Registry and tar goals do not
-need a Docker daemon, but base pulls still need network access.
 
 ```sh
 mvn package slim-jre:build \
   -Dslimjre.to.image=registry.example.com/team/my-app:1.0
-
 mvn package slim-jre:buildTar
-```
-
-The registry goal publishes
-`registry.example.com/team/my-app:1.0-slim` and
-`registry.example.com/team/my-app:1.0-full`. The suffix is appended to the
-**tag**, not to the repository name or application JAR. A registry port is
-preserved; digest-only destinations are not valid output tags. The registry
-goal requires `toImage` or explicit names for every enabled variant to avoid
-accidental publication. `slimImage` and `fullImage` override derived names.
-
-The tar goal writes `target/slim-jre-images/slim.tar` and
-`target/slim-jre-images/full.tar`, suitable for `docker load`:
-
-```sh
 docker load --input target/slim-jre-images/slim.tar
 docker load --input target/slim-jre-images/full.tar
 ```
 
-Registry and tar builds do not need a Docker daemon. Both may download base
-layers, so daemonless does not mean network-free.
+The registry example publishes `registry.example.com/team/my-app:1.0-slim` and
+`:1.0-full`. Suffixes modify the tag, not the repository or JAR; registry ports
+are preserved. Registry builds require `toImage` or exact names for every
+enabled variant. Digest-only destinations are invalid.
 
-<details>
-<summary>Which credential settings are used?</summary>
+Tar builds write one archive per enabled variant, including aliases.
+Registry/tar goals need no Docker daemon, but base pulls still require network
+access. Publication is not atomic; check registry state after partial failure.
 
-Registry credentials are read from Docker's external configuration and
-credential helpers, for both base pulls and destination pushes. Authenticate
-with your registry's normal tooling (for example `docker login`) before
-publishing; do not put passwords in the POM. Maven `settings.xml` server
-credentials and the Jib Maven plugin's `jib.*` credential properties are not
-used by these goals.
-
-</details>
+Authenticate using external Docker configuration/credential helpers, for base
+pulls and pushes. Do not put passwords in the POM. Maven `settings.xml` server
+credentials and `jib.*` credential properties are not used.
 
 ## How do I configure application startup?
 
-An executable JAR's manifest supplies `Main-Class`. For a normal JAR without
-that entry, configure the fully qualified main class:
+Ordinary JARs use manifest `Main-Class` or an explicit class, launching with
+`/app/app.jar` and `/app/libs/*` on the classpath. Boot archives retain their
+manifest launcher and run with `java -jar`; do not override `mainClass` for Boot.
 
 ```xml
 <configuration>
   <mainClass>com.example.Main</mainClass>
-  <jvmFlags>
-    <jvmFlag>-Xmx512m</jvmFlag>
-  </jvmFlags>
-  <args>
-    <arg>--server.port=8080</arg>
-  </args>
-  <environment>
-    <APP_PROFILE>production</APP_PROFILE>
-  </environment>
+  <jvmFlags><jvmFlag>-Xmx512m</jvmFlag></jvmFlags>
+  <args><arg>--server.port=8080</arg></args>
+  <environment><APP_PROFILE>production</APP_PROFILE></environment>
 </configuration>
 ```
 
-JVM flags and application arguments are separate array entries, not shell
-commands. Do not put credentials in any of these settings.
-
-<details>
-<summary>Ordinary JAR versus Spring Boot entrypoints</summary>
-
-The application
-JAR remains unchanged; dependencies are included under `/app/libs` for
-classpath applications, and Spring Boot archives launch with `java -jar` and
-retain their nested-loader layout. Do not override `mainClass` for Boot
-archives: their manifest identifies the Boot launcher, not the application
-class. Ordinary JARs launch with the manifest/configured main class and a
-classpath containing `/app/app.jar` and `/app/libs/*`.
-
-</details>
+Flags and arguments are separate array entries, not shell commands. Never embed
+credentials in these settings.
 
 ### How do I include externally loaded dependency JARs?
 
-For applications that explicitly load an external directory, include those
-JARs in analysis and packaging and point the application at their container
-location. For example, an OJP project with drivers in `ojp-libs` can use:
+Include external JARs in analysis/packaging and configure their container location:
 
 ```xml
 <configuration>
   <additionalDependenciesDirectory>${project.basedir}/ojp-libs</additionalDependenciesDirectory>
-  <jvmFlags>
-    <jvmFlag>-Dojp.libs.path=/app/libs</jvmFlag>
-  </jvmFlags>
+  <jvmFlags><jvmFlag>-Dojp.libs.path=/app/libs</jvmFlag></jvmFlags>
 </configuration>
 ```
 
-Dependency filenames inside the container are made collision-resistant; do not
-rely on their original basenames. File contents are unchanged. Only JARs are
-included from `additionalDependenciesDirectory`, not arbitrary configuration
-files or native libraries.
+Only JARs are included, not native libraries or configuration files. Contents
+are unchanged; container filenames are collision-resistant, so do not depend
+on original basenames.
 
 ## OJP with a mounted driver directory
 
-To keep OJP's run command short, bake its driver directory and writable log
-paths into the image. This example selects `alpine:3.21`, matching the runtime
-base in OJP's Dockerfile. Run the build in a compatible musl environment with
-a musl JDK containing `jdeps`, `jlink`, and `jmods`. Use this plugin
-configuration in the OJP server POM (after application packaging).
+Use this configuration after OJP packaging. Alpine 3.21 is a musl suggestion,
+**not a tested compatibility claim**: select a musl JDK with `jdeps`, `jlink`
+and `jmods`, and supply all native dependencies in the base. The plugin does
+not execute OJP's Dockerfile or install OS packages. Its referenced
+`eclipse-temurin:25-jdk-alpine` build JDK was reported to lack `jmods`; verify
+your chosen distribution and never substitute glibc `jmods`.
 
-**Before using the snippet:** bare Alpine must supply every native library
-required by that JDK and application. Prepare an Alpine 3.21-based base if
-needed; the plugin cannot run `apk add`. The supplied OJP Dockerfile's
-`eclipse-temurin:25-jdk-alpine` distribution is described as lacking `jmods`,
-so it is not a drop-in plugin build JDK, even for slim-only builds. Select a
-compatible musl JDK with `jmods`; never substitute glibc `jmods`.
-This is configuration guidance, not a verified replacement of the entire OJP
-Dockerfile.
-
-Provide actual driver JARs in `ojp-libs` before building. The mount and JARs
-must be readable by UID 65532. Do not set a conflicting `-Dojp.libs.path`:
-it takes precedence over `OJP_LIBS_PATH`.
+Provide actual drivers in `ojp-libs`, readable by UID 65532. Do not set a
+conflicting `-Dojp.libs.path`, which overrides `OJP_LIBS_PATH`.
 
 ```xml
 <configuration>
@@ -198,16 +126,14 @@ it takes precedence over `OJP_LIBS_PATH`.
 </configuration>
 ```
 
-Build with `mvn package slim-jre:dockerBuild` (or `mvn package` when bound).
-The same build creates these three references:
+`mvn package slim-jre:dockerBuild` creates three references without manual tagging:
 
-- `rrobetti/ojp:1.0.0`: slim image.
-- `rrobetti/ojp:1.0.0-slim`: the **same** slim image, with the same image ID.
-- `rrobetti/ojp:1.0.0-full`: full image.
+- `rrobetti/ojp:1.0.0`: slim.
+- `rrobetti/ojp:1.0.0-slim`: the same slim image ID.
+- `rrobetti/ojp:1.0.0-full`: full.
 
-No manual `docker tag` is needed. `build` publishes all three references;
-`buildTar` writes slim's two tags into `slim.tar` and full's into `full.tar`.
-OJP defaults to INFO without a log-level override:
+`build` publishes all three; `buildTar` includes both slim tags in `slim.tar`
+and full's tag in `full.tar`. Use `buildSlim`/`buildFull` to skip a variant.
 
 ```sh
 docker run --rm --name benchmark-ojp --network host \
@@ -217,80 +143,44 @@ docker run --rm --name benchmark-ojp --network host \
   rrobetti/ojp:1.0.0
 ```
 
-Run from the directory containing `ojp-libs`. Alternatively, use either
-suffixed tag directly. To build only slim and its alias, set `buildFull` to
-`false`; to build only full, set `buildSlim` to `false`.
-The shown `JAVA_TOOL_OPTIONS` deliberately overrides INFO to ERROR without
-changing the baked-in log paths. Omit that option to run at the default INFO.
-The read-write driver mount works; adding `:ro` is preferable when drivers
-do not need to be modified.
+Run beside `ojp-libs`; add `:ro` if drivers need no writes. Omit
+`JAVA_TOOL_OPTIONS` for default INFO logging; ERROR preserves baked-in log paths.
+Drivers are analyzed/packaged under `/app/libs`, but this OJP loader uses the mount.
 
-<details>
-<summary>OJP Dockerfile differences, driver packaging and persistent data</summary>
-
-The plugin does **not** execute the Dockerfile's
-`eclipse-temurin:25-jdk-alpine` build stages or obtain Java from `fromImage`.
-It uses `jdkHome`, a Maven toolchain, or Maven's JDK. The supplied Dockerfile
-copies its JDK for full; this plugin links full from every module in `jmods`.
-Changing `fromImage` does not turn a glibc build machine/JDK into musl.
-
-Driver JARs are analyzed and packaged under `/app/libs`, while the configured
-OJP external loader uses the mounted `/opt/ojp/ojp-libs`.
 Logs and `jdbc:h2:~/test` data under `/tmp` are ephemeral. For persistence,
-mount writable storage and configure the log paths and `user.home` (or an
-explicit H2 data URL) accordingly. No root user or world-writable application
-directory is needed. This example does not reproduce every setting in OJP's
-Dockerfile; test actual database access and enabled integrations in both images.
-
-</details>
+mount writable storage and adjust log paths and `user.home` or the H2 URL.
+No root user or world-writable application directory is needed.
+This does not reproduce the entire OJP Dockerfile: test database access and
+enabled integrations in both images.
 
 ## Runtime and platform compatibility
 
-Both variants require an explicit `fromImage`, with a non-root container user
-`65532:65532` by default. Select it in the POM or with
-`-Dslimjre.from.image=your-compatible-base`; prefer a digest-pinned base for
-reproducible builds. The plugin adds a runtime from the selected local JDK.
-Selecting a base that already contains Java can retain an unwanted second
-runtime in its lower layers.
+- `fromImage` is required, with no default. Prefer digest pinning.
+- Container builds require Linux and a matching Linux JDK/CPU architecture.
+  Platform/tool/`jmods` errors identify the missing or incompatible component;
+  select a suitable full JDK via `jdkHome` or a Maven toolchain.
+- The plugin **warns that base libc/native-library compatibility is unverified**.
+  It does not inspect the base or automatically detect musl. Changing the base
+  does not cross-compile the runtime.
+- Alpine 3.21 requires a musl JDK containing `jdeps`, `jlink` and `jmods`.
+  Bare Alpine may lack native dependencies; prepare a base when needed.
+- Earlier Linux amd64 native-library startup probes used Temurin 17/21 with
+  `gcr.io/distroless/java-base-debian12:nonroot`. These were not comprehensive
+  OJP tests; other JDK builds or native dependencies may still prevent startup.
 
-```mermaid
-flowchart LR
-    JDK["Local JDK: OS + CPU + libc/ABI + jmods"] --> Runtime["Platform-specific linked Java"]
-    Runtime --> Image["Compatible base + required native libraries"]
-    Image --> Host["Matching deployment platform"]
-```
-
-Consider **Alpine** for a small musl-based image. You must generate the runtime
-using a matching musl JDK on a compatible Linux environment, with `jdeps`,
-`jlink`, and `jmods` available. Merely selecting Alpine does not convert a
-glibc JDK into a musl JDK. Bare `alpine:3.21` may lack native dependencies:
-prepare a base with those required by your JDK and application, for example:
+A starting point for a prepared musl base is:
 
 ```dockerfile
 FROM alpine:3.21
 RUN apk add --no-cache zlib libstdc++ ca-certificates
 ```
 
-Build and name that base with your normal image tooling, then explicitly
-select it via `fromImage` instead of bare `alpine:3.21` in the examples.
-These packages are a starting point, not a guarantee
-for every JDK or native application dependency; fonts/AWT may need more.
-For a compatible glibc JDK instead, `gcr.io/distroless/java-base-debian12:nonroot`
-supplies native Java dependencies including zlib, but no Java runtime.
+Build it with normal image tooling and select its name via `fromImage`.
+These packages are not exhaustive: fonts/AWT and application native libraries
+may need more. The plugin cannot run `apk add`.
 
-Container builds currently require Linux and a Linux JDK. Match the CPU
-architecture, libc and ABI of the JDK, base image and deployment host. Do not
-copy a glibc runtime into an Alpine/musl image or assume that a newer JDK built
-against a newer libc will run on Debian 12. Native application dependencies,
-certificates, fonts and other OS resources may need a custom base. Selecting a
-different base image does not cross-compile the runtime.
-
-The full variant includes every module provided in that JDK's `jmods`; the
-slim variant contains statically detected and explicitly added modules.
-The full runtime is generated beside the slim runtime in
-`target/slim-jre-full` by default, with separate `-full` reports. Both variants
-use `/opt/java` inside the container.
-Neither supplies missing third-party JARs. Test startup, database access,
-TLS, metrics and enabled integrations in **both** final images. The default
-launcher validation is not a container integration test, and static analysis
-does not prove that the slim variant is complete.
+The base supplies OS resources, not the runtime; a Java-bearing base retains
+its extra Java layers. Both linked JREs use `/opt/java`, with default user
+`65532:65532`. Full output defaults to `target/slim-jre-full` and separate
+`-full` reports. Neither variant supplies missing third-party JARs.
+Test startup, TLS, database access and integrations in both final images.

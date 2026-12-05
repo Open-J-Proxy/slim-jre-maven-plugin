@@ -71,6 +71,7 @@ final class ImageBuilder {
         baseBuilder(settings.base);
         List<String> entrypoint = entrypoint(runtime.artifact(), settings.mainClass, settings.jvmFlags);
         if (settings.user == null || settings.user.isBlank()) throw new IllegalArgumentException("Container user must not be empty");
+        new RuntimeBuilder(runtime, log).validateJdk("build");
         Platform platform = platform(runtime.jdkHome().resolve("bin/java"), System.getProperty("os.name"), System.getProperty("os.arch"));
         FileEntriesLayer application = applicationLayer(runtime.artifact(), runtime.dependencies());
         List<RuntimeBuilder.Config> configs = new ArrayList<>();
@@ -90,6 +91,9 @@ final class ImageBuilder {
         if (!settings.buildSlim) disabledTars.add(imageDirectory.resolve("slim.tar"));
         if (!settings.buildFull) disabledTars.add(imageDirectory.resolve("full.tar"));
         checkImageDirectory(imageDirectory, protectedPaths, runtime.dependencies(), disabledTars);
+        log.warn("Base-image libc and native libraries are not verified. Match the base to the selected JDK: "
+                + "Alpine needs a musl JDK, not glibc. Supply required native libraries in fromImage "
+                + "and test each enabled image; see docs/docker.md#runtime-and-platform-compatibility");
         Files.createDirectories(imageDirectory);
         for (int i = 0; i < variants.size(); i++) {
             RuntimeBuilder.Config config = configs.get(i);
@@ -249,19 +253,22 @@ final class ImageBuilder {
 
     static Platform platform(Path java, String os, String architecture) throws IOException {
         if (!os.toLowerCase(Locale.ROOT).contains("linux")) {
-            throw new IllegalArgumentException("Container goals require a Linux host and Linux JDK");
+            throw new IllegalArgumentException("Container goals require a Linux host and Linux JDK; "
+                    + "run Maven in Linux or a Linux build container with a matching JDK");
         }
         String arch = switch (architecture.toLowerCase(Locale.ROOT)) {
             case "amd64", "x86_64" -> "amd64";
             case "aarch64", "arm64" -> "arm64";
-            default -> throw new IllegalArgumentException("Unsupported container architecture: " + architecture);
+            default -> throw new IllegalArgumentException("Unsupported container architecture: " + architecture
+                    + "; use a Linux amd64 or arm64 build host and matching JDK/base image");
         };
         byte[] header;
         try (var in = Files.newInputStream(java)) { header = in.readNBytes(20); }
         if (header.length != 20 || header[0] != 0x7f || header[1] != 'E' || header[2] != 'L'
                 || header[3] != 'F' || header[4] != 2 || header[5] != 1 || (header[7] != 0 && header[7] != 3)
                 || Byte.toUnsignedInt(header[18]) != (arch.equals("amd64") ? 62 : 183) || header[19] != 0) {
-            throw new IllegalArgumentException("Selected JDK java must be a Linux ELF executable matching host architecture " + arch);
+            throw new IllegalArgumentException("Selected JDK java must be a Linux ELF executable matching host architecture " + arch
+                    + ": " + java + "; select a Linux " + arch + " JDK using slimjre.jdkHome or a Maven JDK toolchain");
         }
         return new Platform(arch, "linux");
     }
@@ -272,7 +279,8 @@ final class ImageBuilder {
             modules = paths.filter(p -> fileName(p).endsWith(".jmod"))
                     .map(p -> fileName(p).replaceFirst("\\.jmod$", "")).sorted().toList();
         }
-        if (modules.isEmpty()) throw new IOException("Selected JDK contains no jmods");
+        if (modules.isEmpty()) throw new IOException("Selected JDK contains no jmods: " + slim.jdkHome()
+                + "; install a full JDK 17+ with jmods and select it using slimjre.jdkHome or a Maven JDK toolchain");
         Path output = slim.output().toAbsolutePath().normalize();
         return new RuntimeBuilder.Config(slim.artifact(), slim.jdkHome(),
                 output.resolveSibling(fileName(output) + "-full"),

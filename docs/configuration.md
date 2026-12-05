@@ -1,18 +1,17 @@
 # Configuration
 
-Use [getting started](getting-started.md) for a working first build. This page
-is the complete goal and parameter reference.
+Goal and parameter reference; start with [getting started](getting-started.md).
 
 ## How do I add a module that analysis misses?
 
-Configure the plugin under `<build><plugins>` in the application POM. For
-example, modules used dynamically can be added explicitly:
+Add dynamically required modules in the application POM's `<build><plugins>`.
+Use a released version from Maven Central (`0.1.0` shown).
 
 ```xml
 <plugin>
   <groupId>org.openjproxy</groupId>
   <artifactId>slim-jre-maven-plugin</artifactId>
-  <version>0.1.0-SNAPSHOT</version>
+  <version>0.1.0</version>
   <configuration>
     <additionalModules>
       <additionalModule>java.sql</additionalModule>
@@ -31,12 +30,8 @@ example, modules used dynamically can be added explicitly:
 - `validate`: validate an existing runtime.
 - `help`: show plugin help.
 
-Ensure the application artifact exists before analysis or image generation,
-including when another plugin repackages it. One invocation such as
-`mvn package slim-jre:dockerBuild` packages and builds both images. Bind a
-container goal to `package` to run it automatically; see
-[getting started](getting-started.md). `build` no longer means runtime-only
-generation; migrate existing runtime-only invocations to `runtime`.
+Package first, after any repackaging. For example:
+`mvn package slim-jre:dockerBuild`. Migrate old runtime-only `build` usage to `runtime`.
 
 ## Parameters
 
@@ -65,30 +60,21 @@ generation; migrate existing runtime-only invocations to `runtime`.
 
 ### How do I supply values?
 
-For scalar parameters the `slimjre.` prefix may be used as a Maven user
-property, for example `-Dslimjre.jdkHome=/path/to/jdk`. Configure lists and the
-environment map in the POM. Do not put credentials in the POM or reports.
+Use `-Dslimjre.jdkHome=/path/to/jdk` for scalar properties; configure lists/maps
+in the POM. Keep credentials out of configuration and reports.
+
 ### What does validation actually run?
 
-The default validation checks the generated Java launcher and modules, not
-application correctness. `validateApplication` is an explicit opt-in.
-Running an application during a build can have side effects and may require
-external services; only enable it for a suitable application and environment.
-The application is invoked with `java -jar` and must exit successfully before
-the process timeout. A server that keeps running normally times out.
-
-<details>
-<summary>Compression mapping and missing-dependency/cache behavior</summary>
+Default validation checks the launcher/modules, not application correctness.
+`validateApplication` opts into `java -jar`, which must exit successfully before
+timeout; long-running servers usually time out. Execution may have side effects
+or need external services, so use a suitable test environment.
 
 Compression levels map to `0`, `1`, and `2` on JDK 17, and to `zip-0`, `1`,
 and `zip-6` on JDK 21 and later; level `1` is deprecated by newer JDKs.
-By default, analysis uses `--ignore-missing-deps` and also runs a missing-dependency
-diagnostic included in the log and reports. Warnings remain visible; ignoring
-missing dependencies cannot ensure the resulting module list is complete.
-Cache reuse is bypassed in this mode so the diagnostic runs again. Enable
-strict checking with `-Dslimjre.failOnMissingDependencies=true`.
-
-</details>
+Default analysis uses `--ignore-missing-deps`, reports diagnostics and bypasses
+cache reuse so warnings repeat. It cannot ensure completeness; enable strict
+checking with `-Dslimjre.failOnMissingDependencies=true`.
 
 ## Container parameters
 
@@ -110,24 +96,15 @@ The following apply to `build`, `dockerBuild`, and `buildTar`:
 | `environment` | POM map | Container environment; do not embed secrets. |
 | `user` | `slimjre.user` | `65532:65532`; non-root user and group. |
 
-Container `args`/`environment` are distinct from
-`applicationArguments`/`applicationEnvironment`, which only apply to opt-in
-local application validation. Container goals package but do not execute the
-application during image assembly unless local application validation is
-explicitly enabled. See [container usage](docker.md) for examples and platform
-requirements.
+`args`/`environment` configure containers;
+`applicationArguments`/`applicationEnvironment` configure opt-in local validation.
+Assembly does not otherwise execute the application. See [container usage](docker.md).
 
 ### What are the naming and variant constraints?
 
-At least one variant must be enabled. Disabled variants are not generated,
-published or replaced; existing outputs for them are left untouched. Explicit
-image names can use different repositories, but each variant's extra tags belong
-to that variant's repository. Digest destinations and invalid tags are rejected.
-Enabled slim/full destinations must not overlap, including their aliases.
-`buildTar` produces one archive per enabled variant containing all its tags;
-archive filenames remain `slim.tar` and `full.tar`.
+- Enable at least one variant; disabled outputs remain untouched.
+- Extra tags belong to their variant's repository; exact names may use different repositories.
+- Digest destinations, invalid tags and overlapping slim/full destinations or aliases are rejected.
+- Tar filenames remain `slim.tar`/`full.tar`, each containing all that variant's tags.
 
-Check the report and test the complete application. Ignoring unresolved
-dependencies, excluding required modules or relying only on static analysis
-can result in a runtime that fails later. See
-[limitations and application testing](troubleshooting.md#runtime-builds-but-the-application-fails).
+Inspect reports and [test the application](troubleshooting.md#runtime-builds-but-the-application-fails).
