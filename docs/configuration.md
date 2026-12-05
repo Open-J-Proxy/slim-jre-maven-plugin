@@ -1,5 +1,10 @@
 # Configuration
 
+Use [getting started](getting-started.md) for a working first build. This page
+is the complete goal and parameter reference.
+
+## How do I add a module that analysis misses?
+
 Configure the plugin under `<build><plugins>` in the application POM. For
 example, modules used dynamically can be added explicitly:
 
@@ -16,7 +21,7 @@ example, modules used dynamically can be added explicitly:
 </plugin>
 ```
 
-## Goals
+## Which goal should I use?
 
 - `analyse`: analyze inputs and report modules without creating a runtime.
 - `runtime`: analyze inputs and generate only the slim runtime directory.
@@ -58,13 +63,22 @@ generation; migrate existing runtime-only invocations to `runtime`.
 | `applicationArguments` | empty | Arguments passed to the application when enabled. |
 | `applicationEnvironment` | empty | Environment variables passed to the application when enabled. |
 
+### How do I supply values?
+
 For scalar parameters the `slimjre.` prefix may be used as a Maven user
 property, for example `-Dslimjre.jdkHome=/path/to/jdk`. Configure lists and the
 environment map in the POM. Do not put credentials in the POM or reports.
+### What does validation actually run?
+
+The default validation checks the generated Java launcher and modules, not
+application correctness. `validateApplication` is an explicit opt-in.
 Running an application during a build can have side effects and may require
 external services; only enable it for a suitable application and environment.
 The application is invoked with `java -jar` and must exit successfully before
 the process timeout. A server that keeps running normally times out.
+
+<details>
+<summary>Compression mapping and missing-dependency/cache behavior</summary>
 
 Compression levels map to `0`, `1`, and `2` on JDK 17, and to `zip-0`, `1`,
 and `zip-6` on JDK 21 and later; level `1` is deprecated by newer JDKs.
@@ -73,6 +87,8 @@ diagnostic included in the log and reports. Warnings remain visible; ignoring
 missing dependencies cannot ensure the resulting module list is complete.
 Cache reuse is bypassed in this mode so the diagnostic runs again. Enable
 strict checking with `-Dslimjre.failOnMissingDependencies=true`.
+
+</details>
 
 ## Container parameters
 
@@ -101,6 +117,8 @@ application during image assembly unless local application validation is
 explicitly enabled. See [container usage](docker.md) for examples and platform
 requirements.
 
+### What are the naming and variant constraints?
+
 At least one variant must be enabled. Disabled variants are not generated,
 published or replaced; existing outputs for them are left untouched. Explicit
 image names can use different repositories, but each variant's extra tags belong
@@ -111,4 +129,5 @@ archive filenames remain `slim.tar` and `full.tar`.
 
 Check the report and test the complete application. Ignoring unresolved
 dependencies, excluding required modules or relying only on static analysis
-can result in a runtime that fails later. See [limitations](how-it-works.md).
+can result in a runtime that fails later. See
+[limitations and application testing](troubleshooting.md#runtime-builds-but-the-application-fails).

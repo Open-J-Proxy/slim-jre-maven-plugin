@@ -2,7 +2,14 @@
 
 ## One invocation, two images
 
-After adding the plugin and explicitly selecting `fromImage` in the application POM, run:
+First [install and configure the plugin](getting-started.md), package an
+executable JAR (or configure `mainClass`), and start Docker. Container goals
+require Linux and a full local JDK with `jdeps`, `jlink` and `jmods`, matching
+the base's CPU architecture and libc/ABI. Explicitly select `fromImage`;
+Alpine requires a musl JDK and all required native libraries, not a glibc JDK.
+See [base selection](#runtime-and-platform-compatibility) before building.
+
+Then run:
 
 ```sh
 mvn package slim-jre:dockerBuild
@@ -21,12 +28,16 @@ No separate `analyse` or `runtime` invocation is required. To make
 `mvn package` alone generate both images, configure the execution shown in
 [getting started](getting-started.md).
 
-### Choose names, tags and variants
+## Choose names, tags and variants
 
 By default both variants are enabled. Override their exact references with
 `slimImage` and `fullImage`; no suffix is added to these explicit names.
 Use `slimTags` and `fullTags` for additional bare tags in the respective
 repository. Those tags point to the same image, not separately generated copies.
+
+The Alpine snippet below requires the compatible musl JDK with tools and
+`jmods` described above, plus every native library required by that JDK and
+application in the base. Use a prepared Alpine-based image when necessary.
 
 ```xml
 <configuration>
@@ -39,13 +50,16 @@ repository. Those tags point to the same image, not separately generated copies.
 ```
 
 For example, `-Dslimjre.buildFull=false` skips the full runtime and image.
-The Alpine example requires a compatible musl JDK and native libraries; see
-[runtime and platform compatibility](#runtime-and-platform-compatibility).
 Both switches default to `true`; disabling both is an error. Existing outputs
 of disabled variants are not deleted. The options apply to Docker, registry
 and tar goals; each enabled variant's tar archive contains all its tags.
 
 ## Registry and archive targets
+
+Keep the same compatible JDK and explicit base configuration. Registry builds
+need a destination and permission to publish; authenticate with Docker's
+external configuration/credential helpers first. Registry and tar goals do not
+need a Docker daemon, but base pulls still need network access.
 
 ```sh
 mvn package slim-jre:build \
@@ -73,6 +87,9 @@ docker load --input target/slim-jre-images/full.tar
 Registry and tar builds do not need a Docker daemon. Both may download base
 layers, so daemonless does not mean network-free.
 
+<details>
+<summary>Which credential settings are used?</summary>
+
 Registry credentials are read from Docker's external configuration and
 credential helpers, for both base pulls and destination pushes. Authenticate
 with your registry's normal tooling (for example `docker login`) before
@@ -80,7 +97,9 @@ publishing; do not put passwords in the POM. Maven `settings.xml` server
 credentials and the Jib Maven plugin's `jib.*` credential properties are not
 used by these goals.
 
-## Application launch configuration
+</details>
+
+## How do I configure application startup?
 
 An executable JAR's manifest supplies `Main-Class`. For a normal JAR without
 that entry, configure the fully qualified main class:
@@ -101,13 +120,22 @@ that entry, configure the fully qualified main class:
 ```
 
 JVM flags and application arguments are separate array entries, not shell
-commands. Do not put credentials in any of these settings. The application
+commands. Do not put credentials in any of these settings.
+
+<details>
+<summary>Ordinary JAR versus Spring Boot entrypoints</summary>
+
+The application
 JAR remains unchanged; dependencies are included under `/app/libs` for
 classpath applications, and Spring Boot archives launch with `java -jar` and
 retain their nested-loader layout. Do not override `mainClass` for Boot
 archives: their manifest identifies the Boot launcher, not the application
 class. Ordinary JARs launch with the manifest/configured main class and a
 classpath containing `/app/app.jar` and `/app/libs/*`.
+
+</details>
+
+### How do I include externally loaded dependency JARs?
 
 For applications that explicitly load an external directory, include those
 JARs in analysis and packaging and point the application at their container
@@ -127,13 +155,26 @@ rely on their original basenames. File contents are unchanged. Only JARs are
 included from `additionalDependenciesDirectory`, not arbitrary configuration
 files or native libraries.
 
-### OJP with a mounted driver directory
+## OJP with a mounted driver directory
 
 To keep OJP's run command short, bake its driver directory and writable log
 paths into the image. This example selects `alpine:3.21`, matching the runtime
 base in OJP's Dockerfile. Run the build in a compatible musl environment with
 a musl JDK containing `jdeps`, `jlink`, and `jmods`. Use this plugin
-configuration in the OJP server POM (after application packaging):
+configuration in the OJP server POM (after application packaging).
+
+**Before using the snippet:** bare Alpine must supply every native library
+required by that JDK and application. Prepare an Alpine 3.21-based base if
+needed; the plugin cannot run `apk add`. The supplied OJP Dockerfile's
+`eclipse-temurin:25-jdk-alpine` distribution is described as lacking `jmods`,
+so it is not a drop-in plugin build JDK, even for slim-only builds. Select a
+compatible musl JDK with `jmods`; never substitute glibc `jmods`.
+This is configuration guidance, not a verified replacement of the entire OJP
+Dockerfile.
+
+Provide actual driver JARs in `ojp-libs` before building. The mount and JARs
+must be readable by UID 65532. Do not set a conflicting `-Dojp.libs.path`:
+it takes precedence over `OJP_LIBS_PATH`.
 
 ```xml
 <configuration>
@@ -156,27 +197,6 @@ configuration in the OJP server POM (after application packaging):
   </environment>
 </configuration>
 ```
-
-The plugin does **not** run the Dockerfile's `eclipse-temurin:25-jdk-alpine`
-build stages or obtain Java from `fromImage`. It uses the local selected JDK
-(`jdkHome`, Maven toolchain, or Maven's JDK). The supplied OJP Dockerfile states
-that its JDK distribution lacks `jmods` and copies that JDK for the full image.
-The plugin instead links both runtimes from `jmods`, so that distribution is
-not a drop-in build JDK for the plugin, even with `buildFull=false`.
-Select a compatible musl JDK with `jmods`; do not copy glibc `jmods` into it.
-
-Bare Alpine must contain every native library required by the generated
-runtime and application. If it does not, use a prepared Alpine 3.21-based
-image as described below; the plugin cannot execute `apk add` during image
-assembly. A Linux glibc build machine/JDK cannot simply be switched to Alpine
-by changing `fromImage`. This example is configuration guidance, not a
-verified replacement of the entire OJP Dockerfile.
-
-Provide the actual driver JARs in `ojp-libs` before building. They are included
-in analysis and packaged under `/app/libs`; the configured external loader
-uses the mounted `/opt/ojp/ojp-libs`. The mount and JARs must be readable by
-UID 65532. Do not set a conflicting `-Dojp.libs.path` in `jvmFlags`: it takes
-precedence over the environment variable.
 
 Build with `mvn package slim-jre:dockerBuild` (or `mvn package` when bound).
 The same build creates these three references:
@@ -205,11 +225,24 @@ changing the baked-in log paths. Omit that option to run at the default INFO.
 The read-write driver mount works; adding `:ro` is preferable when drivers
 do not need to be modified.
 
+<details>
+<summary>OJP Dockerfile differences, driver packaging and persistent data</summary>
+
+The plugin does **not** execute the Dockerfile's
+`eclipse-temurin:25-jdk-alpine` build stages or obtain Java from `fromImage`.
+It uses `jdkHome`, a Maven toolchain, or Maven's JDK. The supplied Dockerfile
+copies its JDK for full; this plugin links full from every module in `jmods`.
+Changing `fromImage` does not turn a glibc build machine/JDK into musl.
+
+Driver JARs are analyzed and packaged under `/app/libs`, while the configured
+OJP external loader uses the mounted `/opt/ojp/ojp-libs`.
 Logs and `jdbc:h2:~/test` data under `/tmp` are ephemeral. For persistence,
 mount writable storage and configure the log paths and `user.home` (or an
 explicit H2 data URL) accordingly. No root user or world-writable application
 directory is needed. This example does not reproduce every setting in OJP's
 Dockerfile; test actual database access and enabled integrations in both images.
+
+</details>
 
 ## Runtime and platform compatibility
 
@@ -219,6 +252,13 @@ Both variants require an explicit `fromImage`, with a non-root container user
 reproducible builds. The plugin adds a runtime from the selected local JDK.
 Selecting a base that already contains Java can retain an unwanted second
 runtime in its lower layers.
+
+```mermaid
+flowchart LR
+    JDK["Local JDK: OS + CPU + libc/ABI + jmods"] --> Runtime["Platform-specific linked Java"]
+    Runtime --> Image["Compatible base + required native libraries"]
+    Image --> Host["Matching deployment platform"]
+```
 
 Consider **Alpine** for a small musl-based image. You must generate the runtime
 using a matching musl JDK on a compatible Linux environment, with `jdeps`,
