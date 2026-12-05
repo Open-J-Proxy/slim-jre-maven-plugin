@@ -1,5 +1,19 @@
 # Jib-style image building
 
+## Why and when is Jib Core used?
+
+Jib Core is the plugin's **container-image assembler**, not its JRE generator.
+For each enabled variant:
+
+1. The plugin uses `jdeps` and `jlink` to select modules and create the JRE.
+2. Jib Core combines that JRE, the application and dependencies with `fromImage`,
+   and sets the launch command, environment and user.
+3. Jib Core delivers the resulting image to Docker, a registry or a tar archive.
+
+This avoids writing a Dockerfile or manually copying the JRE into an image.
+Only `build`, `dockerBuild` and `buildTar` use Jib Core; `analyse`, `runtime`
+and `validate` do not assemble images.
+
 ## How do I choose a build destination?
 
 After [configuration](getting-started.md), choose a target:
@@ -21,9 +35,9 @@ mvn package slim-jre:build -Dslimjre.to.image=registry.example.com/team/app:1.0
 
 ## Do I need the Jib Maven plugin or a Dockerfile?
 
-No. This plugin uses Jib Core internally, linking slim/full JREs from the local
-JDK instead of taking Java from the base. It is not a drop-in implementation
-of every Jib option: use this plugin's
+No. Jib Core is already included as an internal library; no separate Jib Maven
+plugin configuration is needed. This plugin does not implement every Jib option:
+use its own
 [parameters](configuration.md), not `jib.*` properties or extensions.
 
 For platform requirements, names, aliases and launch settings, see

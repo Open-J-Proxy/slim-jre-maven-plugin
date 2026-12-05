@@ -3,18 +3,27 @@
 Build two container images in one Maven invocation:
 
 - **Slim:** a custom slim JRE with detected and explicitly added JDK modules.
-- **Full:** a full JRE linked from **all modules in the selected JDK's `jmods`**,
-  not a copied JDK installation.
+- **Full:** a complete JRE with **every module available in the selected JDK**,
+  including modules the application does not use. No modules are trimmed.
 
-Both use `jdeps`, `jlink` and Jib Core; no Dockerfile is required.
-Application JARs stay unchanged. Both variants are enabled by default.
+`jlink` creates both JREs from the JDK's `jmods` (module files); full can also
+include tool modules. Jib Core packages each JRE with your unchanged application
+and chosen base image. No Dockerfile is required; both variants default to enabled.
 
 ```mermaid
 flowchart LR
-    App["Application"] --> Plugin["Plugin"]
-    Plugin --> Slim["App + slim JRE"]
-    Plugin --> Full["App + full JRE"]
+    App["Application"] --> Scan["jdeps: detect modules"]
+    Scan --> Link["jlink"]
+    Modules["JDK jmods"] --> Link
+    Link --> Runtimes["Slim / full JREs"]
+    Runtimes --> Jib["Jib Core: assemble images"]
+    App --> Jib
+    Jib --> Images["Slim / full images"]
 ```
+
+Slim links detected and configured modules; full links all available modules.
+Jib Core adds the base image and handles Docker, registry or tar delivery;
+see [Jib's role](docs/jib.md#why-and-when-is-jib-core-used).
 
 Test both images: static analysis and launcher checks do not prove application
 correctness. See [limitations](docs/troubleshooting.md#runtime-builds-but-the-application-fails).
@@ -34,24 +43,39 @@ Prerequisites for this Alpine example:
   [base preparation](docs/docker.md#runtime-and-platform-compatibility).
 - A running Docker daemon for `dockerBuild`.
 
-Add this plugin inside the application POM's `<build><plugins>`:
+**musl** is a small C standard library used by Alpine to keep its OS lightweight.
+Java's native code depends on that library: use a musl-built JDK for Alpine.
+A JRE built for glibc (common on other Linux distributions) may not start there.
+
+Add this to the application project's `pom.xml` (merge into existing
+`<build><plugins>` if present):
 
 ```xml
-<plugin>
-  <groupId>org.openjproxy</groupId>
-  <artifactId>slim-jre-maven-plugin</artifactId>
-  <version>0.1.0</version>
-  <configuration>
-    <fromImage>alpine:3.21</fromImage>
-  </configuration>
-  <executions>
-    <execution>
-      <phase>package</phase>
-      <goals><goal>dockerBuild</goal></goals>
-    </execution>
-  </executions>
-</plugin>
+<build>
+  <plugins>
+    <plugin>
+      <groupId>org.openjproxy</groupId>
+      <artifactId>slim-jre-maven-plugin</artifactId>
+      <version>0.1.0</version>
+      <configuration>
+        <fromImage>alpine:3.21</fromImage>
+      </configuration>
+      <executions>
+        <execution>
+          <phase>package</phase>
+          <goals><goal>dockerBuild</goal></goals>
+        </execution>
+      </executions>
+    </plugin>
+  </plugins>
+</build>
 ```
+
+- `fromImage` selects the required OS base; Java comes from your local JDK.
+- The execution binds `dockerBuild` to Maven's `package` phase, so packaging
+  also creates both images in local Docker. Plugin declaration alone does not bind it.
+- For [image names, aliases and variant switches](docs/docker.md#choose-names-tags-and-variants)
+  or other settings, see the [configuration reference](docs/configuration.md).
 
 ```sh
 mvn package
