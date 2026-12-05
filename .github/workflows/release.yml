@@ -1,74 +1,450 @@
-name: Release
+# =============================================================================
+# Slim JRE Maven Plugin — One-Click Release to Maven Central
+# =============================================================================
+#
+# OVERVIEW
+# --------
+# Job "prepare" (no secrets, no approval needed):
+#   1. Computes the release version and the next development version
+#      (see VERSION SCHEME below)
+#   2. Sets the release version in pom.xml and runs the full build with the
+#      release profile (tests, sources, Javadoc; signing skipped)
+#   3. Writes the computed versions to the job summary for the approver
+#
+# Job "release" (skipped for dry runs):
+#   4. Waits for approval by rrobetti through the "release" environment and
+#      verifies that approval through the GitHub API (fails closed)
+#   5. Verifies branch/tag push access and required secrets before publishing
+#   6. Deploys the signed plugin JAR, sources and Javadoc to Maven Central
+#   7. Updates documentation and CHANGELOG to the new release version
+#   8. Creates the v<version> tag on the release commit
+#   9. Bumps pom.xml to the next development version
+#  10. Pushes commits and tag, then creates a GitHub Release with
+#      auto-generated release notes
+#
+# VERSION SCHEME
+# --------------
+# Release versions are plain semver with no suffix:
+#   0.1.0-SNAPSHOT  →  released as  0.1.0  →  next dev  (see below)
+#
+# BRANCH-AWARE NEXT-VERSION LOGIC:
+#   main branch after a X.Y.0 release:
+#     0.1.0-SNAPSHOT → release 0.1.0 → next dev 0.2.0-SNAPSHOT
+#     1.0.0-SNAPSHOT → release 1.0.0 → next dev 1.1.0-SNAPSHOT
+#   main branch after a X.Y.Z release (Z > 0):
+#     1.1.1-SNAPSHOT → release 1.1.1 → next dev 1.1.2-SNAPSHOT
+#   lts/X.Y branch always increments PATCH only:
+#     1.0.1-SNAPSHOT → release 1.0.1 → next dev 1.0.2-SNAPSHOT
+#
+# PRE-RELEASE VERSIONS (RC / milestone / numbered snapshot):
+#   Supplied through release_version:
+#     release_version=1.0.0-RC1       → publish 1.0.0-RC1, no version bump
+#     release_version=1.0.0-SNAPSHOT1 → publish 1.0.0-SNAPSHOT1, no version bump
+#   Only the tag is pushed; the branch keeps its current SNAPSHOT version and
+#   documentation is not changed. The GitHub Release is marked as pre-release.
+#
+# LTS BRANCH VALIDATION:
+#   On lts/X.Y, only X.Y.z (and X.Y.z-qualifier) versions are allowed.
+#
+# CUSTOM RELEASE VERSION:
+#   Supply release_version to override the computed version, e.g. 1.0.0 to
+#   release a major version regardless of the current pom version.
+#   For plain versions the next development version is derived automatically.
+#
+# APPROVAL
+# --------
+#   The "release" job uses the "release" environment. Configure it in
+#   Settings → Environments → release with rrobetti as the required reviewer
+#   and store the secrets below as environment secrets. The job additionally
+#   verifies through the API that rrobetti approved the run, so publishing
+#   never happens without that approval even if the environment is missing.
+#
+# REQUIRED GITHUB SECRETS
+# -----------------------
+#   CENTRAL_USERNAME   Sonatype Central user-token username (NOT the account username)
+#   CENTRAL_TOKEN      Sonatype Central user-token password
+#   GPG_PRIVATE_KEY    ASCII-armored GPG private key
+#   GPG_PASSPHRASE     Passphrase for the GPG key
+#   RELEASE_TOKEN      Optional PAT with repo scope; used instead of GITHUB_TOKEN
+#                      when branch/tag rules block github-actions[bot]
+#
+# HOW TO TRIGGER
+# --------------
+#   GitHub UI → Actions → "Release to Maven Central" → Run workflow
+#   Check "Dry run" to validate version calculation and build without publishing.
+#   See docs/releasing.md for details.
+# =============================================================================
+
+name: Release to Maven Central
 
 on:
-  push:
-    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Dry run — compute versions and build only, skip approval and publishing'
+        required: false
+        default: false
+        type: boolean
+      release_version:
+        description: 'Optional release version override (e.g. 0.2.0, 1.0.0, 1.0.0-RC1). Leave blank to derive from the current pom SNAPSHOT version.'
+        required: false
+        default: ''
+        type: string
 
 permissions:
   contents: read
 
+# Prevent concurrent releases that could corrupt the version state.
 concurrency:
-  group: release-${{ github.ref }}
+  group: release
   cancel-in-progress: false
 
+env:
+  RELEASE_APPROVER: rrobetti
+  VERSIONS_PLUGIN: org.codehaus.mojo:versions-maven-plugin:2.25.3
+
 jobs:
-  publish:
+  prepare:
+    name: Compute versions and verify build
     runs-on: ubuntu-latest
+    outputs:
+      sha: ${{ steps.versions.outputs.sha }}
+      branch: ${{ steps.versions.outputs.branch }}
+      current: ${{ steps.versions.outputs.current }}
+      release: ${{ steps.versions.outputs.release }}
+      next: ${{ steps.versions.outputs.next }}
+      is_prerelease: ${{ steps.versions.outputs.is_prerelease }}
+      is_lts: ${{ steps.versions.outputs.is_lts }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
+
       - uses: actions/setup-java@v6.3.0
         with:
           distribution: temurin
           java-version: '17'
-      - name: Check release tag and project version
-        env:
-          RELEASE_TAG: ${{ github.ref_name }}
+          cache: maven
+
+      - name: Require a branch and Maven 3
         shell: bash
         run: |
           set -euo pipefail
+          if [[ "${GITHUB_REF_TYPE}" != "branch" ]]; then
+            echo "::error::Releases must run from a branch, not a tag."
+            exit 1
+          fi
           maven_version="$(mvn --version)"
-          if [[ "$maven_version" != "Apache Maven 3."* ]]; then
+          echo "${maven_version}"
+          if [[ "${maven_version}" != "Apache Maven 3."* ]]; then
             echo "::error::Publishing requires Maven 3; Maven 4 can silently skip Central publication."
             exit 1
           fi
-          version="$(mvn --batch-mode --no-transfer-progress -q -DforceStdout help:evaluate -Dexpression=project.version)"
-          if [[ ! "$version" =~ ^[0-9]+(\.[0-9]+){2}([.-][A-Za-z0-9]+)*$ ]] \
-            || [[ "${version^^}" == *SNAPSHOT* ]] \
-            || [[ "$RELEASE_TAG" != "v$version" ]]; then
-            echo "::error::Release tag must be v followed by the non-SNAPSHOT project version (found tag '$RELEASE_TAG', version '$version')."
+
+      - name: Compute versions
+        id: versions
+        shell: bash
+        env:
+          INPUT_RELEASE_VERSION: ${{ inputs.release_version }}
+        run: |
+          set -euo pipefail
+          BRANCH="${GITHUB_REF_NAME}"
+          echo "Branch: ${BRANCH}"
+
+          LTS_BRANCH=false
+          LTS_MAJOR=""
+          LTS_MINOR=""
+          if [[ "${BRANCH}" =~ ^lts/([0-9]+)\.([0-9]+)$ ]]; then
+            LTS_BRANCH=true
+            LTS_MAJOR="${BASH_REMATCH[1]}"
+            LTS_MINOR="${BASH_REMATCH[2]}"
+            echo "LTS branch detected: ${BRANCH} (allowed line: ${LTS_MAJOR}.${LTS_MINOR}.x)"
+          fi
+
+          CURRENT="$(mvn --batch-mode --no-transfer-progress -q -DforceStdout help:evaluate -Dexpression=project.version)"
+          echo "Current version: ${CURRENT}"
+
+          IS_PRERELEASE=false
+          RELEASE="$(echo "${INPUT_RELEASE_VERSION}" | xargs)"
+          if [[ -n "${RELEASE}" ]]; then
+            echo "Using provided release version: ${RELEASE}"
+            # Plain X.Y.Z or X.Y.Z-<qualifier>; qualifier starts with a letter.
+            if [[ ! "${RELEASE}" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z][A-Za-z0-9]*)?$ ]]; then
+              echo "::error::release_version '${RELEASE}' must be X.Y.Z or X.Y.Z-<qualifier> (e.g. 0.2.0, 1.0.0-RC1)."
+              exit 1
+            fi
+            if [[ "${RELEASE}" == *-SNAPSHOT ]]; then
+              echo "::error::release_version '${RELEASE}' cannot be a -SNAPSHOT version (use e.g. -SNAPSHOT1)."
+              exit 1
+            fi
+            if [[ "${RELEASE}" == *-* ]]; then
+              IS_PRERELEASE=true
+              echo "Pre-release version detected (no version bump will be performed)."
+            fi
+          else
+            if [[ "${CURRENT}" != *-SNAPSHOT ]]; then
+              echo "::error::Current version '${CURRENT}' does not end in -SNAPSHOT. Provide a custom release version."
+              exit 1
+            fi
+            RELEASE="${CURRENT%-SNAPSHOT}"
+            if [[ ! "${RELEASE}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "::error::Derived release version '${RELEASE}' is not a valid semver X.Y.Z."
+              exit 1
+            fi
+          fi
+
+          BASE_RELEASE="${RELEASE%%-*}"
+          IFS=. read -r REL_MAJOR REL_MINOR REL_PATCH <<< "${BASE_RELEASE}"
+
+          if [[ "${LTS_BRANCH}" == "true" ]] \
+              && [[ "${REL_MAJOR}" != "${LTS_MAJOR}" || "${REL_MINOR}" != "${LTS_MINOR}" ]]; then
+            echo "::error::Branch '${BRANCH}' only allows ${LTS_MAJOR}.${LTS_MINOR}.x releases (attempted ${RELEASE})."
             exit 1
           fi
-      - name: Configure Maven Central credentials and signing
+
+          # Maven Central versions are immutable; never reuse a release tag.
+          if git ls-remote --exit-code --tags origin "refs/tags/v${RELEASE}" > /dev/null; then
+            echo "::error::Tag v${RELEASE} already exists. Choose another version."
+            exit 1
+          fi
+
+          if [[ "${IS_PRERELEASE}" == "true" ]]; then
+            NEXT="${CURRENT}"
+          elif [[ "${LTS_BRANCH}" == "true" ]]; then
+            NEXT="${REL_MAJOR}.${REL_MINOR}.$((REL_PATCH + 1))-SNAPSHOT"
+          elif [[ "${BRANCH}" == "main" && "${REL_PATCH}" == "0" ]]; then
+            NEXT="${REL_MAJOR}.$((REL_MINOR + 1)).0-SNAPSHOT"
+          else
+            NEXT="${REL_MAJOR}.${REL_MINOR}.$((REL_PATCH + 1))-SNAPSHOT"
+          fi
+
+          echo "Release version : ${RELEASE}"
+          echo "Next dev version: ${NEXT}"
+          echo "Is pre-release  : ${IS_PRERELEASE}"
+          echo "Is LTS branch   : ${LTS_BRANCH}"
+
+          {
+            echo "sha=$(git rev-parse HEAD)"
+            echo "branch=${BRANCH}"
+            echo "current=${CURRENT}"
+            echo "release=${RELEASE}"
+            echo "next=${NEXT}"
+            echo "is_prerelease=${IS_PRERELEASE}"
+            echo "is_lts=${LTS_BRANCH}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Set release version
+        env:
+          RELEASE_VERSION: ${{ steps.versions.outputs.release }}
+        run: >-
+          mvn --batch-mode --no-transfer-progress "${VERSIONS_PLUGIN}:set"
+          -DnewVersion="${RELEASE_VERSION}" -DgenerateBackupPoms=false
+
+      - name: Verify release build (tests, sources, Javadoc)
+        run: mvn --batch-mode --no-transfer-progress -Prelease -Dgpg.skip=true verify
+
+      - name: Summary
+        shell: bash
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
+          CURRENT: ${{ steps.versions.outputs.current }}
+          RELEASE: ${{ steps.versions.outputs.release }}
+          NEXT: ${{ steps.versions.outputs.next }}
+          IS_PRERELEASE: ${{ steps.versions.outputs.is_prerelease }}
+        run: |
+          {
+            echo "### Release plan"
+            echo
+            if [[ "${DRY_RUN}" == "true" ]]; then
+              echo "**Mode:** Dry run (nothing will be published)"
+            else
+              echo "**Mode:** Full release (awaiting approval by @${RELEASE_APPROVER})"
+            fi
+            echo
+            echo "| | |"
+            echo "|---|---|"
+            echo "| Branch | \`${GITHUB_REF_NAME}\` |"
+            echo "| Current version | \`${CURRENT}\` |"
+            echo "| Release version | \`${RELEASE}\` |"
+            echo "| Next dev version | \`${NEXT}\` |"
+            echo "| Pre-release | \`${IS_PRERELEASE}\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  release:
+    name: Publish ${{ needs.prepare.outputs.release }}
+    needs: prepare
+    if: ${{ !inputs.dry_run }}
+    runs-on: ubuntu-latest
+    # Requires manual approval by rrobetti before the job starts.
+    # Configure the "release" environment in Settings → Environments
+    # with rrobetti as the required reviewer.
+    environment: release
+    permissions:
+      contents: write   # push commits and tags, create the GitHub Release
+      actions: read     # verify the deployment approval of this run
+    env:
+      GH_TOKEN: ${{ secrets.RELEASE_TOKEN || github.token }}
+      BRANCH: ${{ needs.prepare.outputs.branch }}
+      RELEASE_VERSION: ${{ needs.prepare.outputs.release }}
+      NEXT_VERSION: ${{ needs.prepare.outputs.next }}
+      IS_PRERELEASE: ${{ needs.prepare.outputs.is_prerelease }}
+      IS_LTS: ${{ needs.prepare.outputs.is_lts }}
+    steps:
+      - name: Verify approval by ${{ env.RELEASE_APPROVER }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          approvers="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/approvals" \
+            --jq '.[] | select(.state == "approved") | select(any(.environments[]; .name == "release")) | .user.login')"
+          if ! grep -qxF "${RELEASE_APPROVER}" <<< "${approvers}"; then
+            echo "::error::This release must be approved by @${RELEASE_APPROVER} through the 'release' environment. Configure it in Settings → Environments → release with ${RELEASE_APPROVER} as the required reviewer."
+            exit 1
+          fi
+          echo "Release approved by @${RELEASE_APPROVER}."
+
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          token: ${{ secrets.RELEASE_TOKEN || github.token }}
+          fetch-depth: 0
+
+      - name: Configure Git identity
+        run: |
+          git config user.name  "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+      - name: Validate required secrets
+        shell: bash
+        env:
+          CENTRAL_USERNAME: ${{ secrets.CENTRAL_USERNAME }}
+          CENTRAL_TOKEN: ${{ secrets.CENTRAL_TOKEN }}
+          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+          GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
+        run: |
+          missing=()
+          for name in CENTRAL_USERNAME CENTRAL_TOKEN GPG_PRIVATE_KEY GPG_PASSPHRASE; do
+            [[ -z "${!name}" ]] && missing+=("${name}")
+          done
+          if [[ ${#missing[@]} -gt 0 ]]; then
+            echo "::error::Missing required secrets: ${missing[*]}. See docs/releasing.md."
+            exit 1
+          fi
+          echo "All required secrets are present."
+
+      # Fail before publishing if the release commit or tag could not be pushed.
+      # A --dry-run push does not exercise server-side rules, so push for real.
+      - name: Verify Git push access
+        shell: bash
+        run: |
+          set -euo pipefail
+          PREFLIGHT_TAG="v0.0.0-release-preflight-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          git commit --allow-empty -m "chore(release): verify Git push access [skip ci]"
+          git tag -a "${PREFLIGHT_TAG}" -m "Temporary release push preflight"
+          if ! git push --atomic origin \
+              "HEAD:refs/heads/${BRANCH}" \
+              "refs/tags/${PREFLIGHT_TAG}:refs/tags/${PREFLIGHT_TAG}"; then
+            echo "::error::Git push preflight failed (has '${BRANCH}' moved since the run started, or are RELEASE_TOKEN permissions/rulesets blocking it?). Nothing was published."
+            exit 1
+          fi
+          # Keep the empty branch commit; never force-push a protected branch.
+          if ! git push origin --delete "${PREFLIGHT_TAG}"; then
+            echo "::error::Cannot remove temporary tag ${PREFLIGHT_TAG}. Remove it manually. Nothing was published."
+            exit 1
+          fi
+          git tag -d "${PREFLIGHT_TAG}"
+
+      - name: Set up JDK with Maven Central credentials and signing
         uses: actions/setup-java@v6.3.0
         with:
           distribution: temurin
           java-version: '17'
+          cache: maven
           server-id: central
           server-username-env-var: CENTRAL_USERNAME
           server-password-env-var: CENTRAL_TOKEN
           gpg-private-key: ${{ secrets.GPG_PRIVATE_KEY }}
           gpg-passphrase-env-var: GPG_PASSPHRASE
-      - name: Publish to Maven Central
+
+      - name: Set release version (${{ env.RELEASE_VERSION }})
+        run: >-
+          mvn --batch-mode --no-transfer-progress "${VERSIONS_PLUGIN}:set"
+          -DnewVersion="${RELEASE_VERSION}" -DgenerateBackupPoms=false
+
+      # Tests already ran on this exact commit in the prepare job.
+      - name: Deploy to Maven Central
         env:
           CENTRAL_USERNAME: ${{ secrets.CENTRAL_USERNAME }}
           CENTRAL_TOKEN: ${{ secrets.CENTRAL_TOKEN }}
           GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
         run: >-
-          mvn --batch-mode --no-transfer-progress -Prelease
+          mvn --batch-mode --no-transfer-progress -Prelease -DskipTests
           -Dcentral.autoPublish=true -Dcentral.waitUntil=published
           -DfailOnBuildFailure=true deploy
 
-  github-release:
-    needs: publish
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
+      - name: Update documentation and changelog
+        if: ${{ env.IS_PRERELEASE == 'false' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          V='[0-9]+\.[0-9]+\.[0-9]+'
+          mapfile -d '' docs < <(find . -name '*.md' -not -path './.git/*' -not -path '*/target/*' -not -name 'CHANGELOG.md' -print0)
+          perl -0pi -e "
+            s{(<artifactId>slim-jre-maven-plugin</artifactId>\s*<version>)${V}(</version>)}{\${1}${RELEASE_VERSION}\${2}}g;
+            s{(slim-jre-maven-plugin:)${V}(:)}{\${1}${RELEASE_VERSION}\${2}}g;
+            s{(released version from Maven Central \(\`)${V}(\` shown\))}{\${1}${RELEASE_VERSION}\${2}}g;
+          " "${docs[@]}"
+          if grep -q '^## Unreleased' CHANGELOG.md; then
+            perl -0pi -e "s{^## Unreleased\n}{## Unreleased\n\n## ${RELEASE_VERSION} - $(date -u +%Y-%m-%d)\n}m" CHANGELOG.md
+          fi
+          echo "Files updated:"
+          git diff --name-only
+
+      - name: Commit release and create tag
+        run: |
+          git add -A -- ':!**/target/**'
+          git commit -m "chore(release): prepare release ${RELEASE_VERSION}"
+          git tag -a "v${RELEASE_VERSION}" -m "Release ${RELEASE_VERSION}"
+
+      - name: Set next development version (${{ env.NEXT_VERSION }})
+        if: ${{ env.IS_PRERELEASE == 'false' }}
+        run: |
+          mvn --batch-mode --no-transfer-progress "${VERSIONS_PLUGIN}:set" \
+            -DnewVersion="${NEXT_VERSION}" -DgenerateBackupPoms=false
+          git add -A -- ':!**/target/**'
+          git commit -m "chore(release): prepare next development iteration ${NEXT_VERSION}"
+
+      # Pre-releases push only the tag so the branch keeps its SNAPSHOT version.
+      - name: Push commits and tag
+        shell: bash
+        run: |
+          set -euo pipefail
+          refs=("refs/tags/v${RELEASE_VERSION}:refs/tags/v${RELEASE_VERSION}")
+          if [[ "${IS_PRERELEASE}" == "false" ]]; then
+            refs+=("HEAD:refs/heads/${BRANCH}")
+          fi
+          git push --atomic origin "${refs[@]}"
+
       - name: Create GitHub Release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          RELEASE_TAG: ${{ github.ref_name }}
-        run: gh release create "$RELEASE_TAG" --verify-tag --generate-notes
+        shell: bash
+        run: |
+          set -euo pipefail
+          args=(--verify-tag --generate-notes --title "v${RELEASE_VERSION}")
+          if [[ "${IS_PRERELEASE}" == "true" ]]; then
+            args+=(--prerelease --latest=false)
+          elif [[ "${IS_LTS}" == "true" ]]; then
+            args+=(--latest=false)
+          fi
+          gh release create "v${RELEASE_VERSION}" "${args[@]}"
+          {
+            echo "### Released ${RELEASE_VERSION}"
+            echo
+            echo "| | |"
+            echo "|---|---|"
+            echo "| Released version | \`${RELEASE_VERSION}\` |"
+            echo "| Next dev version | \`${NEXT_VERSION}\` |"
+            echo
+            echo "**Maven Central:** https://central.sonatype.com/artifact/org.openjproxy/slim-jre-maven-plugin/${RELEASE_VERSION}"
+          } >> "$GITHUB_STEP_SUMMARY"
