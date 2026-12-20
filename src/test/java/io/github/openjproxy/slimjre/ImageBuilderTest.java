@@ -470,14 +470,28 @@ class ImageBuilderTest {
         Map<String, FileEntry> files = new HashMap<>();
         for (var entry : ImageBuilder.runtimeLayer(runtime).getEntries()) files.put(entry.getExtractionPath().toString(), entry);
         assertEquals("755", files.get("/opt/java/bin/java").getPermissions().toOctalString());
-        assertEquals("644", files.get("/opt/java/legal/LICENSE").getPermissions().toOctalString());
-        assertEquals("copyright", Files.readString(files.get("/opt/java/licenses/COPYRIGHT").getSourceFile()));
-        assertFalse(Files.isSymbolicLink(files.get("/opt/java/legal/LICENSE").getSourceFile()));
+        assertEquals("755", files.get("/opt/java/legal/LICENSE").getPermissions().toOctalString());
+        assertTrue(Files.isSymbolicLink(files.get("/opt/java/legal/LICENSE").getSourceFile()));
+        assertEquals("COPYRIGHT", Files.readSymbolicLink(files.get("/opt/java/legal/LICENSE").getSourceFile()).toString());
+        assertTrue(Files.isSymbolicLink(files.get("/opt/java/licenses").getSourceFile()));
+        assertEquals("legal", Files.readSymbolicLink(files.get("/opt/java/licenses").getSourceFile()).toString());
         Files.createSymbolicLink(runtime.resolve("outside"), artifact);
         assertThrows(IOException.class, () -> ImageBuilder.runtimeLayer(runtime));
         Files.delete(runtime.resolve("outside"));
-        Files.createSymbolicLink(legal.resolve("cycle"), Path.of(".."));
+        Files.createSymbolicLink(legal.resolve("cycle"), Path.of("cycle"));
         assertThrows(IOException.class, () -> ImageBuilder.runtimeLayer(runtime));
+        Files.delete(legal.resolve("cycle"));
+        Files.createSymbolicLink(legal.resolve("dangling"), Path.of("missing"));
+        assertThrows(IOException.class, () -> ImageBuilder.runtimeLayer(runtime));
+        Files.delete(legal.resolve("dangling"));
+        Files.createSymbolicLink(legal.resolve("absolute"), legal.resolve("COPYRIGHT").toAbsolutePath());
+        Map<String, FileEntry> absoluteFiles = new HashMap<>();
+        for (var entry : ImageBuilder.runtimeLayer(runtime).getEntries()) {
+            absoluteFiles.put(entry.getExtractionPath().toString(), entry);
+        }
+        assertFalse(Files.isSymbolicLink(absoluteFiles.get("/opt/java/legal/absolute").getSourceFile()));
+        assertEquals("copyright", Files.readString(
+                absoluteFiles.get("/opt/java/legal/absolute").getSourceFile()));
     }
 
     @Test void validatesDestinationAndMainBeforeGeneratingAnyRuntimeAndRegistryNeedsDestination() throws Exception {

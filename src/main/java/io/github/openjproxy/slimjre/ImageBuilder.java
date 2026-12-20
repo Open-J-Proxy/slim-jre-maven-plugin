@@ -697,10 +697,83 @@ final class ImageBuilder {
         return layer.build();
     }
 
+    private static void addRuntimeSymlink(FileEntriesLayer.Builder layer, Path source, Path root,
+                                          AbsoluteUnixPath destination,
+                                          boolean allowExternalFileLinks,
+                                          boolean omitJmods) throws IOException {
+        Path linkTarget = Files.readSymbolicLink(source);
+        boolean absoluteLink = linkTarget.isAbsolute();
+        Path target;
+        if (linkTarget.isAbsolute()) {
+            target = linkTarget.normalize();
+            if (!target.startsWith(root)) {
+                if (allowExternalFileLinks) {
+                    Path real;
+                    try {
+                        real = target.toRealPath();
+                    } catch (java.nio.file.NoSuchFileException e) {
+                        if (fileName(source).equals("src.zip")) return;
+                        throw e;
+                    }
+                    if (!Files.isSymbolicLink(real) && Files.isRegularFile(real)) {
+                        layer.addEntry(real, destination,
+                                FilePermissions.fromOctalString(Files.isExecutable(real) ? "755" : "644"));
+                        return;
+                    }
+                }
+                throw new IOException("Runtime symlink escapes runtime directory: " + source);
+            }
+        } else {
+            target = source.getParent().resolve(linkTarget);
+            if (!target.startsWith(root)) {
+                throw new IOException("Runtime symlink escapes runtime directory: " + source);
+            }
+        }
+
+        Path real;
+        try {
+            real = target.toRealPath();
+        } catch (java.nio.file.NoSuchFileException e) {
+            if (allowExternalFileLinks && fileName(source).equals("src.zip")) return;
+            throw new IOException("Dangling runtime symlink: " + source, e);
+        } catch (java.nio.file.FileSystemLoopException e) {
+            throw new IOException("Cyclic runtime symlink: " + source, e);
+        }
+        if (!real.startsWith(root)) {
+            if (allowExternalFileLinks && Files.isRegularFile(real)) {
+                layer.addEntry(real, destination,
+                        FilePermissions.fromOctalString(Files.isExecutable(real) ? "755" : "644"));
+                return;
+            }
+            throw new IOException("Runtime symlink escapes runtime directory: " + source);
+        }
+        if (omitJmods) {
+            Path jmods = root.resolve("jmods");
+            if (Files.exists(jmods)) {
+                if (real.startsWith(jmods.toRealPath())) return;
+            }
+        }
+        boolean directory = Files.isDirectory(real, LinkOption.NOFOLLOW_LINKS);
+        if (!directory && !Files.isRegularFile(real, LinkOption.NOFOLLOW_LINKS)) {
+            throw new IOException("Unsupported runtime symlink target: " + source);
+        }
+        if (absoluteLink) {
+            layer.addEntry(real, destination,
+                    FilePermissions.fromOctalString(directory || Files.isExecutable(real) ? "755" : "755"));
+            return;
+        }
+        layer.addEntry(source, destination,
+                FilePermissions.fromOctalString(directory || Files.isExecutable(real) ? "755" : "755"));
+    }
+
     private static void addRuntime(FileEntriesLayer.Builder layer, Path source, Path root,
                                    AbsoluteUnixPath destination, Set<Path> ancestors,
                                    boolean allowExternalFileLinks, boolean omitJmods) throws IOException {
         if (omitJmods && source.toAbsolutePath().normalize().equals(root.resolve("jmods").toAbsolutePath().normalize())) {
+            return;
+        }
+        if (Files.isSymbolicLink(source)) {
+            addRuntimeSymlink(layer, source, root, destination, allowExternalFileLinks, omitJmods);
             return;
         }
         Path real;
@@ -721,7 +794,6 @@ final class ImageBuilder {
         }
         boolean directory = Files.isDirectory(real);
         if (!directory && !Files.isRegularFile(real)) throw new IOException("Unsupported runtime file: " + source);
-        // Materialize internal links so absolute host paths cannot leak into the container.
         layer.addEntry(real, destination, FilePermissions.fromOctalString(directory || Files.isExecutable(real) ? "755" : "644"));
         if (directory) {
             if (!ancestors.add(real)) throw new IOException("Cyclic runtime symlink: " + source);
