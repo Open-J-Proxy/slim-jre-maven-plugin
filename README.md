@@ -34,7 +34,7 @@ correctness. See [limitations](docs/troubleshooting.md#runtime-builds-but-the-ap
 
 ## How do I build my first images?
 
-Use a released version from Maven Central (`0.1.0` shown).
+Use a released version from Maven Central (`0.0.2` shown).
 
 Prerequisites:
 
@@ -56,7 +56,7 @@ Add this to the application project's `pom.xml` (merge into existing
     <plugin>
       <groupId>org.openjproxy</groupId>
       <artifactId>slim-jre-maven-plugin</artifactId>
-      <version>0.1.0</version>
+      <version>0.0.2</version>
       <configuration>
         <fromImage>your-compatible-linux-base:tag</fromImage>
       </configuration>
