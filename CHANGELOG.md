@@ -4,6 +4,8 @@ Newest first; see [README](README.md) for usage.
 
 ## Unreleased
 
+## 0.0.5 - 2026-12-20
+
 ## 0.0.4 - 2026-12-20
 
 - Omit `jmods` from full images by default; set `omitJmodsFromFull=false` to
