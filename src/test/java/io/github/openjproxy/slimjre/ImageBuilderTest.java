@@ -322,6 +322,10 @@ class ImageBuilderTest {
         Path jdk = Path.of(System.getProperty("java.home"));
         var files = ImageBuilder.runtimeLayer(jdk, true, true).getEntries();
         Set<String> paths = files.stream().map(entry -> entry.getExtractionPath().toString()).collect(java.util.stream.Collectors.toSet());
+        Set<String> allPaths = ImageBuilder.runtimeLayer(jdk, true, false).getEntries().stream()
+                .map(entry -> entry.getExtractionPath().toString()).collect(java.util.stream.Collectors.toSet());
+        allPaths.removeIf(path -> path.equals("/opt/java/jmods") || path.startsWith("/opt/java/jmods/"));
+        assertEquals(allPaths, paths);
         assertFalse(paths.stream().anyMatch(path -> path.equals("/opt/java/jmods")
                 || path.startsWith("/opt/java/jmods/")));
         assertTrue(paths.contains("/opt/java/bin/javac"));
@@ -618,6 +622,62 @@ class ImageBuilderTest {
     }
 
     @Test @EnabledOnOs(OS.LINUX)
+    void fullOnlySeparateJdkOmitsJmodsByDefaultAndCanRetainUsableArchives() throws Exception {
+        helloApplication();
+        Path sourceJdk = Path.of(System.getProperty("java.home")).toRealPath();
+        Path fullJdk = root.resolve("separate-jdk");
+        command(List.of("cp", "-a", sourceJdk.toString(), fullJdk.toString()));
+        Files.writeString(fullJdk.resolve("separate-jdk-marker"), "selected");
+        Path sourceJmod = sourceJdk.resolve("jmods/java.base.jmod");
+        byte[] originalJmod = java.security.MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(sourceJmod));
+        var c = config(List.of());
+        BuildTarMojo mojo = new BuildTarMojo();
+        mojo.project = new MavenProject();
+        mojo.project.setArtifactId("separate-jdk");
+        mojo.project.setVersion("1.0");
+        mojo.project.getBuild().setDirectory(root.toString());
+        mojo.artifact = artifact.toFile();
+        mojo.outputDirectory = c.output().toFile();
+        mojo.reportFile = c.report().toFile();
+        mojo.jsonReportFile = c.jsonReport().toFile();
+        mojo.fromImage = "scratch";
+        mojo.user = "65532:65532";
+        mojo.buildSlim = false;
+        mojo.fullJdkHome = fullJdk.toFile();
+        mojo.execute();
+
+        Path fullTar = root.resolve("slim-jre-images/full.tar");
+        long omittedSize = Files.size(fullTar);
+        Path omitted = extractImage(fullTar, root.resolve("omitted"));
+        assertFalse(Files.exists(omitted.resolve("opt/java/jmods")));
+        assertEquals("selected", Files.readString(omitted.resolve("opt/java/separate-jdk-marker")));
+        assertEquals(modules(sourceJdk), modules(omitted.resolve("opt/java")));
+        assertEquals("hello", command(List.of(omitted.resolve("opt/java/bin/java").toString(),
+                "-jar", artifact.toString())).trim());
+
+        mojo.omitJmodsFromFull = false;
+        mojo.execute();
+        assertTrue(Files.size(fullTar) > omittedSize);
+        Path retained = extractImage(fullTar, root.resolve("retained"));
+        Path packagedJdk = retained.resolve("opt/java");
+        assertEquals(-1, Files.mismatch(sourceJmod, packagedJdk.resolve("jmods/java.base.jmod")));
+        assertEquals(modules(sourceJdk), modules(packagedJdk));
+        assertEquals("hello", command(List.of(packagedJdk.resolve("bin/java").toString(),
+                "-jar", artifact.toString())).trim());
+        assertTrue(command(List.of(packagedJdk.resolve("bin/jmod").toString(), "describe",
+                packagedJdk.resolve("jmods/java.base.jmod").toString())).contains("java.base"));
+        Path linked = root.resolve("linked-from-image");
+        command(List.of(packagedJdk.resolve("bin/jlink").toString(), "--module-path",
+                packagedJdk.resolve("jmods").toString(), "--add-modules", "java.base",
+                "--output", linked.toString()));
+        assertEquals("hello", command(List.of(linked.resolve("bin/java").toString(),
+                "-jar", artifact.toString())).trim());
+        assertArrayEquals(originalJmod, java.security.MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(sourceJmod)));
+        assertTrue(Files.exists(fullJdk.resolve("jmods/java.base.jmod")));
+        assertFalse(Files.exists(c.output()));
+    }
+
+    @Test @EnabledOnOs(OS.LINUX)
     void buildsBothOfflineTarImagesWithDistinctRuntimesAndRunnableManifestApplication() throws Exception {
         helloApplication();
         byte[] original = Files.readAllBytes(artifact);
@@ -714,7 +774,7 @@ class ImageBuilderTest {
             assertTrue(helper);
             if (variant.equals("full")) {
                 assertTrue(compiler);
-                assertTrue(moduleArchive);
+                assertFalse(moduleArchive);
                 assertTrue(nativeLibrary);
             }
         }
@@ -798,6 +858,21 @@ class ImageBuilderTest {
 
     private static String modules(Path runtime) throws Exception {
         return command(List.of(runtime.resolve("bin/java").toString(), "--list-modules"));
+    }
+
+    private Path extractImage(Path tar, Path destination) throws Exception {
+        Files.createDirectories(destination);
+        Path layer = root.resolve("image-layer.tar");
+        try (var in = new TarArchiveInputStream(Files.newInputStream(tar))) {
+            for (var entry = in.getNextEntry(); entry != null; entry = in.getNextEntry()) {
+                if (entry.isDirectory() || entry.getName().endsWith(".json")) continue;
+                Files.copy(in, layer, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                command(List.of("tar", "-xf", layer.toString(), "-C", destination.toString()));
+            }
+        } finally {
+            Files.deleteIfExists(layer);
+        }
+        return destination;
     }
 
     private static Set<String> repoTags(Path tar) throws Exception {

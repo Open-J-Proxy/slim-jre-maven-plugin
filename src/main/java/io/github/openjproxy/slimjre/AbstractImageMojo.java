@@ -26,13 +26,13 @@ public abstract class AbstractImageMojo extends AbstractSlimJreMojo {
     @Parameter(property = "slimjre.fullJdkHome")
     protected File fullJdkHome;
 
-    /** Omit the build-only jmods directory from the full image. */
-    @Parameter(property = "slimjre.omitJmodsFromFull", defaultValue = "false")
-    protected boolean omitJmodsFromFull;
+    /** Omit jmods from the full image by default; set false to retain them for JDK tooling. */
+    @Parameter(property = "slimjre.omitJmodsFromFull")
+    protected Boolean omitJmodsFromFull;
 
     /** Compatibility alias for omitJmodsFromFull. */
-    @Parameter(property = "slimjre.excludeJmodsFromFull", defaultValue = "false")
-    protected boolean excludeJmodsFromFull;
+    @Parameter(property = "slimjre.excludeJmodsFromFull")
+    protected Boolean excludeJmodsFromFull;
 
     /** Exact slim image reference, overriding the generated destination. */
     @Parameter(property = "slimjre.slim.image")
@@ -128,7 +128,7 @@ public abstract class AbstractImageMojo extends AbstractSlimJreMojo {
                     externalDependenciesDirectory == null ? null : externalDependenciesDirectory.toPath(),
                     projectDependencies(),
                     fullJdkHome == null ? null : fullJdkHome.toPath(),
-                    omitJmodsFromFull || excludeJmodsFromFull);
+                    omitJmodsFromFull());
             ImageBuilder.imageNames(settings, target);
             if (fromImage == null || fromImage.isBlank()) {
                 throw new IllegalArgumentException("slimjre.from.image is required; choose a base compatible with the selected JDK");
@@ -140,6 +140,11 @@ public abstract class AbstractImageMojo extends AbstractSlimJreMojo {
         } catch (Exception e) {
             throw new MojoExecutionException("Slim JRE images: " + e.getMessage(), e);
         }
+    }
+
+    boolean omitJmodsFromFull() {
+        return omitJmodsFromFull != null ? omitJmodsFromFull
+                : excludeJmodsFromFull != null ? excludeJmodsFromFull : true;
     }
 
     private List<File> projectDependencies() {

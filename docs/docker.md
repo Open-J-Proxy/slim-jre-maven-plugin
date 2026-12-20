@@ -125,8 +125,10 @@ and `/opt/java` are not overwritten when an application is placed beneath
 
 The slim variant is linked with `jlink` from the selected JDK's `jmods`.
 The full variant copies the selected full JDK, retaining its command-line
-tools, all modules, native libraries, and in-tree runtime paths. Internal
-symlinks are materialized at their image paths so they work without referring
+tools, all modules, native libraries, and in-tree runtime paths.
+The full image omits `jmods` by default; set `omitJmodsFromFull=false` to retain
+them for in-container `jlink` or `jmod` work. The source JDK is unchanged.
+Internal symlinks are materialized at their image paths so they work without referring
 to host paths. Distro links to optional external documentation or a missing
 `src.zip` are omitted; external file links are copied as files, while other
 external links fail safely.
@@ -160,6 +162,8 @@ Pin production base references by digest when reproducibility is required.
   and `/app`. Choose `launcher=jar` for executable non-Boot JARs; `auto`
   continues to recognize Boot executable archives.
 - The `full` image is now a full JDK rather than a `jlink`-generated runtime.
-  It adds JDK tools, JDK module archives, and the rest of the selected JDK.
+  It adds JDK tools and the rest of the selected JDK, but now omits `jmods` by
+  default. Set `omitJmodsFromFull=false` to retain the module archives as before
+  for in-container `jlink` or `jmod` work.
 - `dockerBuild` remains the local test target; it does not push. Use `build`
   only when registry publication is intended.

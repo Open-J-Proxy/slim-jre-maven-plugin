@@ -4,6 +4,9 @@ Newest first; see [README](README.md) for usage.
 
 ## Unreleased
 
+- Omit `jmods` from full images by default; set `omitJmodsFromFull=false` to
+  retain them for JDK tooling.
+
 ## 0.0.3 - 2026-12-20
 
 ## 0.0.2 - 2026-12-20
