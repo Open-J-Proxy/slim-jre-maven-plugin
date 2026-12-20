@@ -15,21 +15,35 @@ variants default to enabled.
 
 ```mermaid
 flowchart LR
-    App["Application"] --> Scan["jdeps: detect modules"]
-    Scan --> Link["jlink"]
-    Modules["JDK jmods"] --> Link
-    Link --> Slim["Slim JRE"]
-    Jdk["Selected full JDK"] --> Full["Full JDK"]
-    Slim --> Runtimes["Slim / full variants"]
+    App["1. Application"] --> Scan["1. jdeps: detect modules"]
+    Jdk["2. Selected JDK"] --> Link["2. jlink: slim JRE"]
+    Modules["2. JDK jmods"] --> Link
+    Jdk --> Full["2. Copy full JDK"]
+    Scan --> Link
+    Link --> Runtimes["3. Slim / full runtimes"]
     Full --> Runtimes
-    Runtimes --> Jib["Jib Core: assemble images"]
-    App --> Jib
-    Jib --> Images["Slim / full images"]
+    App --> Jib["3. Jib Core: assemble image"]
+    Runtimes --> Jib
+    Jib --> Docker["4. Docker"]
+    Jib --> Registry["4. Registry"]
+    Jib --> Tar["4. Tar archive"]
+    classDef step1 fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+    classDef step2 fill:#dcfce7,stroke:#16a34a,color:#14532d
+    classDef step3 fill:#fef3c7,stroke:#d97706,color:#78350f
+    classDef step4 fill:#f3e8ff,stroke:#9333ea,color:#581c87
+    class App,Scan step1
+    class Jdk,Modules,Link,Full step2
+    class Runtimes,Jib step3
+    class Docker,Registry,Tar step4
 ```
 
-Slim links detected and configured modules; full includes all selected JDK runtime modules and tools.
-Jib Core adds the base image and handles Docker, registry or tar delivery;
-see [Jib's role](docs/jib.md#why-and-when-is-jib-core-used).
+1. **Analyze:** `jdeps` finds the JDK modules used by the application.
+2. **Create runtimes:** For the slim variant, `jlink` builds a JRE. For the full
+   variant, the selected JDK is packaged as the runtime.
+3. **Assemble:** Jib Core combines the runtime, application, and base image.
+4. **Deliver:** choose Docker, a registry, or a tar archive.
+
+See [Jib's role](docs/jib.md#why-and-when-is-jib-core-used) for delivery details.
 
 Test both images: static analysis and launcher checks do not prove application
 correctness. See [limitations](docs/troubleshooting.md#runtime-builds-but-the-application-fails).
