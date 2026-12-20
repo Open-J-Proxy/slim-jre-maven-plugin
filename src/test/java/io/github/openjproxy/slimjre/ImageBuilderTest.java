@@ -309,13 +309,13 @@ class ImageBuilderTest {
     }
 
     @Test void fullJdkLayerRetainsToolsModulesAndNativeLibraries() throws Exception {
-        var files = ImageBuilder.runtimeLayer(Path.of(System.getProperty("java.home")), true).getEntries();
+        Path jdk = Path.of(System.getProperty("java.home"));
+        var files = ImageBuilder.runtimeLayer(jdk, true).getEntries();
         Set<String> paths = files.stream().map(entry -> entry.getExtractionPath().toString()).collect(java.util.stream.Collectors.toSet());
-        assertTrue(paths.contains("/opt/java/bin/javac"));
-        assertTrue(paths.contains("/opt/java/bin/jlink"));
-        assertTrue(paths.contains("/opt/java/jmods/java.base.jmod"));
-        assertTrue(paths.contains("/opt/java/lib/server/libjvm.so"));
-        assertTrue(paths.contains("/opt/java/bin/java"));
+        assertHostJdkPaths(paths);
+        if (Files.exists(jdk.resolve("jmods/java.base.jmod"))) {
+            assertTrue(paths.contains("/opt/java/jmods/java.base.jmod"));
+        }
     }
 
     @Test void fullJdkLayerCanOmitOnlyJmods() throws Exception {
@@ -328,10 +328,39 @@ class ImageBuilderTest {
         assertEquals(allPaths, paths);
         assertFalse(paths.stream().anyMatch(path -> path.equals("/opt/java/jmods")
                 || path.startsWith("/opt/java/jmods/")));
-        assertTrue(paths.contains("/opt/java/bin/javac"));
-        assertTrue(paths.contains("/opt/java/bin/jlink"));
-        assertTrue(paths.contains("/opt/java/lib/server/libjvm.so"));
-        assertTrue(paths.contains("/opt/java/bin/java"));
+        assertHostJdkPaths(paths);
+    }
+
+    private static void assertHostJdkPaths(Set<String> paths) {
+        String os = System.getProperty("os.name").toLowerCase(java.util.Locale.ROOT);
+        boolean windows = os.startsWith("windows");
+        String suffix = windows ? ".exe" : "";
+        assertTrue(paths.contains("/opt/java/bin/javac" + suffix));
+        assertTrue(paths.contains("/opt/java/bin/jlink" + suffix));
+        assertTrue(paths.contains("/opt/java/bin/java" + suffix));
+        String nativeLibrary = windows ? "bin/server/jvm.dll"
+                : os.startsWith("mac") ? "lib/server/libjvm.dylib" : "lib/server/libjvm.so";
+        assertTrue(paths.contains("/opt/java/" + nativeLibrary));
+    }
+
+    @Test void fullJdkLayerIncludesOrOmitsFixtureJmods() throws Exception {
+        Path jdk = Files.createDirectories(root.resolve("fixture-jdk"));
+        for (String file : List.of("bin/java", "bin/javac", "bin/jlink",
+                "lib/server/libjvm.so", "jmods/java.base.jmod")) {
+            Path path = jdk.resolve(file);
+            Files.createDirectories(path.getParent());
+            Files.writeString(path, file);
+        }
+        Set<String> allPaths = ImageBuilder.runtimeLayer(jdk, false, false).getEntries().stream()
+                .map(entry -> entry.getExtractionPath().toString()).collect(java.util.stream.Collectors.toSet());
+        Set<String> withoutJmods = ImageBuilder.runtimeLayer(jdk, false, true).getEntries().stream()
+                .map(entry -> entry.getExtractionPath().toString()).collect(java.util.stream.Collectors.toSet());
+        for (String file : List.of("bin/java", "bin/javac", "bin/jlink",
+                "lib/server/libjvm.so", "jmods/java.base.jmod")) {
+            assertTrue(allPaths.contains("/opt/java/" + file));
+        }
+        allPaths.removeIf(path -> path.equals("/opt/java/jmods") || path.startsWith("/opt/java/jmods/"));
+        assertEquals(allPaths, withoutJmods);
     }
 
     @Test void dependencyNamesAreStableAndDoNotCollideOrModifyOriginalJar() throws Exception {
