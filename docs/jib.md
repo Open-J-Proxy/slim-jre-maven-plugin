@@ -40,5 +40,17 @@ plugin configuration is needed. This plugin does not implement every Jib option:
 use its own
 [parameters](configuration.md), not `jib.*` properties or extensions.
 
+## Runtime symbolic links
+
+Runtime layers preserve safe internal symbolic links in the Jib layer model,
+including links to files and directories. Relative links are kept relative.
+Absolute links are accepted only when their targets remain inside the generated
+runtime; host paths must not leak into the image. External targets remain
+subject to the existing `allowExternalFileLinks` compatibility behavior.
+
+Dangling, escaping, cyclic, and unsupported symlinks are rejected instead of
+being silently copied. `omitJmodsFromFull` also prevents links from referring
+to omitted `jmods` content.
+
 For platform requirements, names, aliases and launch settings, see
 [container usage](docker.md).
