@@ -3,22 +3,25 @@
 ## How are the runtime modules selected?
 
 The selected local JDK supplies `jdeps`, `jlink` and `jmods`. The plugin analyzes
-application bytecode and runtime dependencies, then links:
+application bytecode and runtime dependencies, then produces:
 
 - **Slim:** detected modules plus `additionalModules`, checking `excludedModules`.
-- **Full:** every module in that JDK's `jmods`, including tool modules such as
-  `jdk.compiler` and `jdk.jlink`; not a copy of the JDK.
+- **Full:** a copy of the selected full JDK, including tools, module archives,
+  native libraries and in-tree runtime paths.
 
 Jib Core layers each enabled runtime and the unchanged application onto the
-selected base. The base supplies native libraries, not Java. Nothing
-cross-compiles the JDK or verifies base libc compatibility; see
+selected base. Dependency analysis inputs are independent of dependency JARs
+copied into the image. Self-contained JARs do not get duplicate Maven
+dependency layers by default. The base supplies native libraries, not Java.
+Nothing cross-compiles the JDK or verifies base libc compatibility; see
 [platform requirements](docker.md#runtime-and-platform-compatibility).
 
 ## What exactly does analysis inspect?
 
 `jdeps` reads class references without running the application. Spring Boot
 inputs come from `BOOT-INF/classes` and `BOOT-INF/lib`; other nested layouts
-are not generally covered.
+are not generally covered. External image dependencies can be selected
+independently from analysis inputs.
 
 Temporary analysis copies omit `module-info.class`, including multi-release
 descriptors, to avoid explicit/automatic-module resolution conflicts. Original

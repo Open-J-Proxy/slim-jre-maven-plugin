@@ -58,6 +58,10 @@ class RuntimeBuilderTest {
         assertTrue(missing.getMessage().contains("jmods directory not found"));
         assertTrue(missing.getMessage().contains("slimjre.jdkHome"));
         Files.createDirectories(jdk.resolve("jmods"));
+        missing = assertThrows(IOException.class, () -> builder(c).run("build"));
+        assertTrue(missing.getMessage().contains("contains no module files"));
+        Files.copy(Path.of(System.getProperty("java.home"), "jmods", "java.base.jmod"),
+                jdk.resolve("jmods/java.base.jmod"));
         Path bin = Files.createDirectories(jdk.resolve("bin"));
         String suffix = System.getProperty("os.name").toLowerCase(java.util.Locale.ROOT).contains("windows") ? ".exe" : "";
         for (String tool : List.of("java", "jdeps", "jlink")) {

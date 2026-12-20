@@ -10,6 +10,7 @@ import com.google.cloud.tools.jib.api.TarImage;
 import com.google.cloud.tools.jib.api.buildplan.AbsoluteUnixPath;
 import com.google.cloud.tools.jib.api.buildplan.FileEntriesLayer;
 import com.google.cloud.tools.jib.api.buildplan.FilePermissions;
+import com.google.cloud.tools.jib.api.buildplan.FileEntry;
 import com.google.cloud.tools.jib.api.buildplan.Platform;
 import com.google.cloud.tools.jib.frontend.CredentialRetrieverFactory;
 import java.io.File;
@@ -23,6 +24,7 @@ import java.nio.file.SimpleFileVisitor;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.security.MessageDigest;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
@@ -45,19 +47,82 @@ final class ImageBuilder {
     record Settings(String destination, String base, String mainClass, List<String> jvmFlags,
                     List<String> args, Map<String, String> environment, String user, boolean offline,
                     boolean buildSlim, boolean buildFull, String slimImage, String fullImage,
-                    List<String> slimTags, List<String> fullTags, boolean packageDependencies) {
+                    List<String> slimTags, List<String> fullTags, boolean packageDependencies,
+                    String applicationJarPath, String workingDirectory, String launcher,
+                    String applicationDirectoryPermissions, String applicationDirectoryOwnership,
+                    List<ImageFile> files, List<String> mounts, List<File> externalDependencies,
+                    Path externalDependenciesDirectory, List<File> projectDependencies) {
         Settings(String destination, String base, String mainClass, List<String> jvmFlags,
                  List<String> args, Map<String, String> environment, String user, boolean offline,
                  boolean buildSlim, boolean buildFull, String slimImage, String fullImage,
                  List<String> slimTags, List<String> fullTags) {
             this(destination, base, mainClass, jvmFlags, args, environment, user, offline,
-                    buildSlim, buildFull, slimImage, fullImage, slimTags, fullTags, true);
+                    buildSlim, buildFull, slimImage, fullImage, slimTags, fullTags, false);
+        }
+
+        Settings(String destination, String base, String mainClass, List<String> jvmFlags,
+                 List<String> args, Map<String, String> environment, String user, boolean offline,
+                 boolean buildSlim, boolean buildFull, String slimImage, String fullImage,
+                 List<String> slimTags, List<String> fullTags, boolean packageDependencies) {
+            this(destination, base, mainClass, jvmFlags, args, environment, user, offline, buildSlim,
+                    buildFull, slimImage, fullImage, slimTags, fullTags, packageDependencies,
+                    "/app/app.jar", "/app", "auto", "755", null, List.of(), List.of(), List.of(), null);
         }
 
         Settings(String destination, String base, String mainClass, List<String> jvmFlags,
                  List<String> args, Map<String, String> environment, String user, boolean offline) {
             this(destination, base, mainClass, jvmFlags, args, environment, user, offline,
-                    true, true, null, null, List.of(), List.of());
+                    true, true, null, null, List.of(), List.of(), false);
+        }
+
+        Settings(String destination, String base, String mainClass, List<String> jvmFlags,
+                 List<String> args, Map<String, String> environment, String user, boolean offline,
+                 boolean buildSlim, boolean buildFull, String slimImage, String fullImage,
+                 List<String> slimTags, List<String> fullTags, boolean packageDependencies,
+                 String applicationJarPath, String workingDirectory, String launcher,
+                 String applicationDirectoryPermissions, String applicationDirectoryOwnership,
+                 List<ImageFile> files, List<String> mounts, List<File> externalDependencies,
+                 Path externalDependenciesDirectory) {
+            this(destination, base, mainClass, jvmFlags, args, environment, user, offline, buildSlim,
+                    buildFull, slimImage, fullImage, slimTags, fullTags, packageDependencies,
+                    applicationJarPath, workingDirectory, launcher, applicationDirectoryPermissions,
+                    applicationDirectoryOwnership, files, mounts, externalDependencies,
+                    externalDependenciesDirectory, null);
+        }
+
+        Settings(String destination, String base, String mainClass, List<String> jvmFlags,
+                 List<String> args, Map<String, String> environment, String user, boolean offline,
+                 boolean buildSlim, boolean buildFull, String slimImage, String fullImage,
+                 List<String> slimTags, List<String> fullTags, boolean packageDependencies,
+                 String applicationJarPath, String workingDirectory, String launcher,
+                 String applicationDirectoryPermissions, String applicationDirectoryOwnership,
+                 List<ImageFile> files, List<String> mounts, List<File> externalDependencies,
+                 Path externalDependenciesDirectory, List<File> projectDependencies) {
+            this.destination = destination;
+            this.base = base;
+            this.mainClass = mainClass;
+            this.jvmFlags = jvmFlags;
+            this.args = args;
+            this.environment = environment;
+            this.user = user;
+            this.offline = offline;
+            this.buildSlim = buildSlim;
+            this.buildFull = buildFull;
+            this.slimImage = slimImage;
+            this.fullImage = fullImage;
+            this.slimTags = slimTags;
+            this.fullTags = fullTags;
+            this.packageDependencies = packageDependencies;
+            this.applicationJarPath = applicationJarPath;
+            this.workingDirectory = workingDirectory;
+            this.launcher = launcher;
+            this.applicationDirectoryPermissions = applicationDirectoryPermissions;
+            this.applicationDirectoryOwnership = applicationDirectoryOwnership;
+            this.files = files;
+            this.mounts = mounts;
+            this.externalDependencies = externalDependencies;
+            this.externalDependenciesDirectory = externalDependenciesDirectory;
+            this.projectDependencies = projectDependencies;
         }
     }
 
@@ -77,39 +142,64 @@ final class ImageBuilder {
         // Validate naming, launch configuration and platform before running jdeps/jlink.
         List<Variant> variants = imageNames(settings, target);
         baseBuilder(settings.base);
-        List<String> entrypoint = entrypoint(runtime.artifact(), settings.mainClass, settings.jvmFlags);
+        String jarPath = value(settings.applicationJarPath, "/app/app.jar");
+        String workdir = value(settings.workingDirectory, "/app");
+        String appParent = parentPath(jarPath);
+        String dependencyDirectory = appParent.equals("/") ? "/libs" : appParent + "/libs";
+        validateImageConfiguration(jarPath, workdir, dependencyDirectory);
+        List<String> entrypoint = entrypoint(runtime.artifact(), settings.mainClass, settings.jvmFlags,
+                jarPath, settings.launcher, dependencyDirectory);
         if (settings.user == null || settings.user.isBlank()) throw new IllegalArgumentException("Container user must not be empty");
         new RuntimeBuilder(runtime, log).validateJdk("build");
         Platform platform = platform(runtime.jdkHome().resolve("bin/java"), System.getProperty("os.name"), System.getProperty("os.arch"));
-        FileEntriesLayer application = applicationLayer(runtime.artifact(),
-                settings.packageDependencies ? runtime.dependencies() : List.of());
-        List<RuntimeBuilder.Config> configs = new ArrayList<>();
-        for (Variant variant : variants) {
-            RuntimeBuilder.Config config = variant.variant.equals("slim") ? runtime : fullConfig(runtime);
-            new RuntimeBuilder(config, log).validateConfiguration("build");
-            configs.add(config);
+        List<File> dependencies = new ArrayList<>();
+        if (settings.packageDependencies) {
+            dependencies.addAll(settings.projectDependencies == null
+                    ? runtime.dependencies() : settings.projectDependencies);
         }
+        if (settings.externalDependencies != null) dependencies.addAll(settings.externalDependencies);
+        if (settings.externalDependenciesDirectory != null) {
+            Path externalDirectory = settings.externalDependenciesDirectory;
+            if (Files.isSymbolicLink(externalDirectory) || !Files.isDirectory(externalDirectory)) {
+                throw new IOException("External dependencies path must be a non-symlink directory: " + externalDirectory);
+            }
+            try (var paths = Files.list(externalDirectory)) {
+                paths.filter(path -> Files.isRegularFile(path) && path.toString().endsWith(".jar"))
+                        .sorted().map(Path::toFile).forEach(dependencies::add);
+            }
+        }
+        String appOwner = value(settings.applicationDirectoryOwnership, settings.user);
+        FileEntriesLayer application = applicationLayer(runtime.artifact(), dependencies, jarPath,
+                dependencyDirectory, workdir, value(settings.applicationDirectoryPermissions, "755"),
+                appOwner, settings.files, settings.mounts);
+        List<RuntimeBuilder.Config> configs = variants.stream().filter(v -> v.variant.equals("slim"))
+                .map(ignored -> runtime).toList();
+        if (settings.buildSlim) new RuntimeBuilder(runtime, log).validateConfiguration("build");
         checkReports(configs);
         Path imageDirectory = Path.of(runtime.buildDirectory()).toAbsolutePath().normalize().resolve("slim-jre-images");
         List<Path> protectedPaths = new ArrayList<>(List.of(runtime.artifact(), runtime.jdkHome()));
-        for (RuntimeBuilder.Config config : configs) {
-            protectedPaths.addAll(List.of(config.output(), config.report(), config.jsonReport()));
-        }
+        protectedPaths.addAll(List.of(runtime.output(), runtime.report(), runtime.jsonReport()));
         if (settings.base.startsWith("tar://")) protectedPaths.add(Path.of(settings.base.substring("tar://".length())));
         Set<Path> disabledTars = new HashSet<>();
         if (!settings.buildSlim) disabledTars.add(imageDirectory.resolve("slim.tar"));
         if (!settings.buildFull) disabledTars.add(imageDirectory.resolve("full.tar"));
-        checkImageDirectory(imageDirectory, protectedPaths, runtime.dependencies(), disabledTars);
+        checkImageDirectory(imageDirectory, protectedPaths, dependencies, disabledTars);
         log.warn("Base-image libc and native libraries are not verified. Match the base to the selected JDK: "
                 + "Alpine needs a musl JDK, not glibc. Supply required native libraries in fromImage "
                 + "and test each enabled image; see docs/docker.md#runtime-and-platform-compatibility");
         Files.createDirectories(imageDirectory);
         for (int i = 0; i < variants.size(); i++) {
-            RuntimeBuilder.Config config = configs.get(i);
             Variant selected = variants.get(i);
             String variant = selected.variant;
-            new RuntimeBuilder(config, log).run("build");
-            JibContainerBuilder builder = container(config.output(), application, entrypoint, platform);
+            Path imageRuntime;
+            if (variant.equals("slim")) {
+                new RuntimeBuilder(runtime, log).run("build");
+                imageRuntime = runtime.output();
+            } else {
+                imageRuntime = runtime.jdkHome();
+            }
+            JibContainerBuilder builder = container(imageRuntime, application, entrypoint, platform,
+                    workdir, variant.equals("full"));
             Path stagedTar = imageDirectory.resolve("." + variant + "-" + UUID.randomUUID() + ".tar");
             try {
                 if (target == Target.TAR) Files.createFile(stagedTar);
@@ -142,19 +232,36 @@ final class ImageBuilder {
 
     JibContainerBuilder container(Path runtimeDirectory, FileEntriesLayer application,
                                   List<String> entrypoint, Platform platform) throws Exception {
+        return container(runtimeDirectory, application, entrypoint, platform,
+                value(settings.workingDirectory, "/app"));
+    }
+
+    JibContainerBuilder container(Path runtimeDirectory, FileEntriesLayer application,
+                                  List<String> entrypoint, Platform platform, String workingDirectory) throws Exception {
+        return container(runtimeDirectory, application, entrypoint, platform, workingDirectory, false);
+    }
+
+    JibContainerBuilder container(Path runtimeDirectory, FileEntriesLayer application,
+                                  List<String> entrypoint, Platform platform, String workingDirectory,
+                                  boolean fullJdk) throws Exception {
         Map<String, String> env = new LinkedHashMap<>();
         env.put("JAVA_HOME", "/opt/java");
         env.put("PATH", "/opt/java/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin");
         env.putAll(settings.environment);
+        Set<AbsoluteUnixPath> volumes = new LinkedHashSet<>();
+        if (settings.mounts != null) {
+            for (String mount : settings.mounts) volumes.add(AbsoluteUnixPath.get(safeImagePath(mount, "mount path")));
+        }
         return baseBuilder(settings.base)
                 .setPlatforms(Set.of(platform))
-                .addFileEntriesLayer(runtimeLayer(runtimeDirectory))
+                .addFileEntriesLayer(runtimeLayer(runtimeDirectory, fullJdk))
                 .addFileEntriesLayer(application)
+                .setVolumes(volumes)
                 .setEntrypoint(entrypoint)
                 .setProgramArguments(settings.args)
                 .setEnvironment(env)
                 .setUser(settings.user)
-                .setWorkingDirectory(AbsoluteUnixPath.get("/app"));
+                .setWorkingDirectory(AbsoluteUnixPath.get(workingDirectory));
     }
 
     static List<ImageReference> imageNames(String destination) throws Exception {
@@ -237,25 +344,45 @@ final class ImageBuilder {
     }
 
     static List<String> entrypoint(Path artifact, String configuredMain, List<String> flags) throws IOException {
+        return entrypoint(artifact, configuredMain, flags, "/app/app.jar", "auto", "/app/libs");
+    }
+
+    static List<String> entrypoint(Path artifact, String configuredMain, List<String> flags,
+                                   String applicationJar, String configuredLauncher,
+                                   String dependencyDirectory) throws IOException {
         String main = configuredMain;
+        String manifestMain;
         boolean boot;
         try (JarFile jar = new JarFile(artifact.toFile())) {
             var manifest = jar.getManifest();
-            if (main == null || main.isBlank()) main = manifest == null ? null : manifest.getMainAttributes().getValue("Main-Class");
+            manifestMain = manifest == null ? null : manifest.getMainAttributes().getValue("Main-Class");
+            if (main == null || main.isBlank()) main = manifestMain;
             boot = jar.stream().anyMatch(e -> e.getName().startsWith("BOOT-INF/"));
         }
-        if (main == null || main.isBlank()) {
-            throw new IllegalArgumentException("Application has no Main-Class manifest entry; configure slimjre.mainClass");
+        String launcher = value(configuredLauncher, "auto").toLowerCase(Locale.ROOT);
+        if (!Set.of("auto", "jar", "classpath").contains(launcher)) {
+            throw new IllegalArgumentException("slimjre.launcher must be one of auto, jar, or classpath");
+        }
+        boolean jar = launcher.equals("jar") || (launcher.equals("auto") && boot);
+        if (boot && !jar) throw new IllegalArgumentException("Spring Boot archives must use launcher=jar or auto");
+        if (!jar && (main == null || main.isBlank())) {
+            throw new IllegalArgumentException("Classpath launcher requires a Main-Class; configure slimjre.mainClass");
+        }
+        if (jar && (manifestMain == null || manifestMain.isBlank())) {
+            throw new IllegalArgumentException("java -jar requires a Main-Class in the application manifest");
+        }
+        if (jar && configuredMain != null && !configuredMain.isBlank() && !configuredMain.equals(manifestMain)) {
+            throw new IllegalArgumentException("launcher=jar uses the manifest Main-Class; remove or correct slimjre.mainClass");
         }
         List<String> result = new ArrayList<>(List.of("/opt/java/bin/java"));
         result.addAll(flags);
-        if (boot) {
-            if (configuredMain != null && !configuredMain.isBlank()) {
+        if (jar) {
+            if (boot && configuredMain != null && !configuredMain.isBlank()) {
                 throw new IllegalArgumentException("Spring Boot archives use their manifest launcher; do not set slimjre.mainClass");
             }
-            result.addAll(List.of("-jar", "/app/app.jar"));
+            result.addAll(List.of("-jar", applicationJar));
         } else {
-            result.addAll(List.of("-cp", "/app/app.jar:/app/libs/*", main));
+            result.addAll(List.of("-cp", applicationJar + ":" + dependencyDirectory + "/*", main));
         }
         return result;
     }
@@ -282,36 +409,63 @@ final class ImageBuilder {
         return new Platform(arch, "linux");
     }
 
-    static RuntimeBuilder.Config fullConfig(RuntimeBuilder.Config slim) throws IOException {
-        List<String> modules;
-        try (var paths = Files.list(slim.jdkHome().resolve("jmods"))) {
-            modules = paths.filter(p -> fileName(p).endsWith(".jmod"))
-                    .map(p -> fileName(p).replaceFirst("\\.jmod$", "")).sorted().toList();
-        }
-        if (modules.isEmpty()) throw new IOException("Selected JDK contains no jmods: " + slim.jdkHome()
-                + "; install a full JDK 17+ with jmods and select it using slimjre.jdkHome or a Maven JDK toolchain");
-        Path output = slim.output().toAbsolutePath().normalize();
-        return new RuntimeBuilder.Config(slim.artifact(), slim.jdkHome(),
-                output.resolveSibling(fileName(output) + "-full"),
-                fullReport(slim.report()), fullReport(slim.jsonReport()), slim.buildDirectory(),
-                slim.dependencies(), modules, List.of(), slim.ignoreMissing(), slim.timeout(), slim.cache(),
-                slim.validate(), slim.compression(), slim.stripDebug(), slim.excludeManPages(),
-                slim.excludeHeaderFiles(), slim.bindServices(), slim.validateApplication(),
-                slim.applicationArguments(), slim.applicationEnvironment());
-    }
-
-    private static Path fullReport(Path report) {
-        String name = fileName(report);
-        int dot = name.lastIndexOf('.');
-        return report.resolveSibling(dot < 0 ? name + "-full" : name.substring(0, dot) + "-full" + name.substring(dot));
-    }
-
     static FileEntriesLayer applicationLayer(Path artifact, List<File> dependencies) throws Exception {
+        return applicationLayer(artifact, dependencies, "/app/app.jar", "/app/libs", "/app");
+    }
+
+    static FileEntriesLayer applicationLayer(Path artifact, List<File> dependencies, String applicationJar,
+                                             String dependencyDirectory, String workingDirectory) throws Exception {
+        return applicationLayer(artifact, dependencies, applicationJar, dependencyDirectory, workingDirectory,
+                "755", "65532:65532", List.of(), List.of());
+    }
+
+    static FileEntriesLayer applicationLayer(Path artifact, List<File> dependencies, String applicationJar,
+                                             String dependencyDirectory, String workingDirectory,
+                                             String appPermissions, String appOwnership,
+                                             List<ImageFile> configuredFiles, List<String> mounts) throws Exception {
+        validateImageConfiguration(applicationJar, workingDirectory, dependencyDirectory);
+        validatePermissions(appPermissions);
+        validateOwnership(appOwnership);
+        Set<String> fileDestinations = new HashSet<>();
+        Set<String> configuredRoots = new HashSet<>();
+        Set<String> mountPaths = new HashSet<>();
+        if (mounts != null) {
+            for (String mount : mounts) {
+                String path = safeImagePath(mount, "mount path");
+                if (!mountPaths.add(path)) throw new IllegalArgumentException("Duplicate mount path: " + path);
+                if (overlaps(path, "/opt/java")) {
+                    throw new IllegalArgumentException("Mount path overlaps the Java runtime: " + path);
+                }
+                if (overlaps(path, applicationJar) || overlaps(path, dependencyDirectory)) {
+                    throw new IllegalArgumentException("Mount path overlaps application files: " + path);
+                }
+            }
+            for (String first : mountPaths) for (String second : mountPaths) {
+                if (!first.equals(second) && overlaps(first, second)) {
+                    throw new IllegalArgumentException("Nested mount paths are not supported: " + first + " and " + second);
+                }
+            }
+        }
         var layer = FileEntriesLayer.builder().setName("application");
-        layer.addEntry(artifact, AbsoluteUnixPath.get("/app/app.jar"), FilePermissions.fromOctalString("644"));
+        Path sourceDirectory = artifact.toAbsolutePath().normalize().getParent();
+        Map<String, DirectoryMetadata> directories = new TreeMap<>();
+        addDirectoryChain(directories, parentPath(applicationJar), appPermissions, appOwnership);
+        addDirectoryChain(directories, dependencyDirectory, "755", appOwnership);
+        addDirectoryChain(directories, workingDirectory, "755", appOwnership);
+        for (String path : mountPaths) addDirectoryChain(directories, path, "755", appOwnership);
+        List<ImageEntry> fileEntries = new ArrayList<>();
+        addUnique(fileDestinations, applicationJar, "application JAR");
+        addEntry(fileEntries, artifact, applicationJar, "644", appOwnership);
         Map<String, Path> jars = new TreeMap<>();
-        for (File dependency : dependencies) {
-            Path file = dependency.toPath().toRealPath();
+        Set<String> dependencyHashes = new HashSet<>();
+        for (File dependency : dependencies.stream().filter(java.util.Objects::nonNull)
+                .sorted(Comparator.comparing(File::getAbsolutePath)).toList()) {
+            Path original = dependency.toPath();
+            if (Files.isSymbolicLink(original) || !Files.isRegularFile(original)
+                    || !fileName(original).toLowerCase(Locale.ROOT).endsWith(".jar")) {
+                throw new IOException("External dependency must be a regular JAR file: " + original);
+            }
+            Path file = original.toRealPath();
             if (Files.isSameFile(file, artifact)) continue;
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
             try (var in = Files.newInputStream(file)) {
@@ -319,26 +473,222 @@ final class ImageBuilder {
                 int count;
                 while ((count = in.read(buffer)) != -1) digest.update(buffer, 0, count);
             }
-            String name = HexFormat.of().formatHex(digest.digest()) + "-"
-                    + fileName(file).replaceAll("[^A-Za-z0-9._-]", "_");
+            String hash = HexFormat.of().formatHex(digest.digest());
+            if (!dependencyHashes.add(hash)) continue;
+            String name = hash + "-" + fileName(file).replaceAll("[^A-Za-z0-9._-]", "_");
             jars.putIfAbsent(name, file);
         }
-        for (var entry : jars.entrySet()) layer.addEntry(entry.getValue(),
-                AbsoluteUnixPath.get("/app/libs/" + entry.getKey()), FilePermissions.fromOctalString("644"));
+        for (var entry : jars.entrySet()) {
+            String path = dependencyDirectory + "/" + entry.getKey();
+            if (mountPaths.stream().anyMatch(mount -> overlaps(path, mount))) {
+                throw new IllegalArgumentException("Mount path overlaps packaged dependencies: " + path);
+            }
+            if (directories.containsKey(path)) throw new IllegalArgumentException("Image path collision: " + path);
+            addUnique(fileDestinations, path, "packaged dependency");
+            addEntry(fileEntries, entry.getValue(), path, "644", appOwnership);
+        }
+        if (configuredFiles != null) {
+            for (ImageFile configured : configuredFiles) addConfiguredFile(fileEntries, directories,
+                    fileDestinations, configuredRoots, mountPaths, sourceDirectory, configured, appOwnership,
+                    applicationJar, dependencyDirectory);
+        }
+        for (var entry : directories.entrySet()) {
+            layer.addEntry(new FileEntry(sourceDirectory, AbsoluteUnixPath.get(entry.getKey()),
+                    FilePermissions.fromOctalString(entry.getValue().permissions), Instant.EPOCH,
+                    entry.getValue().ownership));
+        }
+        for (ImageEntry entry : fileEntries) {
+            layer.addEntry(new FileEntry(entry.source, AbsoluteUnixPath.get(entry.destination),
+                    FilePermissions.fromOctalString(entry.permissions), Instant.EPOCH, entry.ownership));
+        }
         return layer.build();
     }
 
+    private static void addConfiguredFile(List<ImageEntry> fileEntries, Map<String, DirectoryMetadata> directories,
+                                          Set<String> fileDestinations, Set<String> configuredRoots,
+                                          Set<String> mounts, Path sourceDirectory,
+                                          ImageFile configured, String defaultOwnership, String applicationJar,
+                                          String dependencyDirectory) throws Exception {
+        if (configured == null || configured.getSource() == null) {
+            throw new IllegalArgumentException("Every image file requires a source");
+        }
+        Path source = configured.getSource().toPath();
+        if (Files.isSymbolicLink(source)) throw new IOException("Image file source must not be a symbolic link: " + source);
+        if (!Files.exists(source)) throw new IOException("Image file source not found: " + source);
+        source = source.toRealPath();
+        boolean directory = Files.isDirectory(source);
+        if (!directory && !Files.isRegularFile(source)) {
+            throw new IOException("Image file source must be a regular file or directory: " + source);
+        }
+        String destination = safeImagePath(configured.getDestination(), "file destination");
+        String filePermissions = value(configured.getFilePermissions(), "644");
+        String directoryPermissions = value(configured.getDirectoryPermissions(), "755");
+        String ownership = value(configured.getOwnership(), defaultOwnership);
+        validatePermissions(filePermissions);
+        validatePermissions(directoryPermissions);
+        validateOwnership(ownership);
+        if (overlaps(destination, "/opt/java")) {
+            throw new IllegalArgumentException("Image file destination overlaps the Java runtime: " + destination);
+        }
+        if (directory) {
+            if (!configuredRoots.add(destination)) throw new IllegalArgumentException("Duplicate image directory destination: " + destination);
+            if (destination.equals(applicationJar) || destination.startsWith(applicationJar + "/")) {
+                throw new IllegalArgumentException("Image directory destination overlaps the application JAR: " + destination);
+            }
+            if (fileDestinations.contains(destination)) throw new IllegalArgumentException("Image path collision: " + destination);
+            addDirectoryChain(directories, destination, directoryPermissions, ownership);
+            directories.put(destination, new DirectoryMetadata(directoryPermissions, ownership));
+            try (var paths = Files.walk(source)) {
+                for (Path child : paths.sorted().toList()) {
+                    if (Files.isSymbolicLink(child)) {
+                        throw new IOException("Image directory contains a symbolic link: " + child);
+                    }
+                    String target = child.equals(source) ? destination
+                            : destination + "/" + source.relativize(child).toString().replace(File.separatorChar, '/');
+                    if (Files.isDirectory(child)) {
+                        if (fileDestinations.contains(target)) throw new IllegalArgumentException("Image path collision: " + target);
+                        addDirectoryChain(directories, target, directoryPermissions, ownership);
+                        directories.put(target, new DirectoryMetadata(directoryPermissions, ownership));
+                    } else if (Files.isRegularFile(child)) {
+                        validateConfiguredFileTarget(target, fileDestinations, directories, mounts,
+                                applicationJar, dependencyDirectory);
+                        addEntry(fileEntries, child, target, filePermissions, ownership);
+                    } else {
+                        throw new IOException("Unsupported image file source: " + child);
+                    }
+                }
+            }
+        } else {
+            validateConfiguredFileTarget(destination, fileDestinations, directories, mounts,
+                    applicationJar, dependencyDirectory);
+            addDirectoryChain(directories, parentPath(destination), "755", ownership);
+            addEntry(fileEntries, source, destination, filePermissions, ownership);
+        }
+    }
+
+    private static void validateConfiguredFileTarget(String target, Set<String> fileDestinations,
+                                                     Map<String, DirectoryMetadata> directories,
+                                                     Set<String> mounts, String applicationJar,
+                                                     String dependencyDirectory) {
+        if (directories.containsKey(target) || fileDestinations.contains(target)) {
+            throw new IllegalArgumentException("Image path collision: " + target);
+        }
+        if (overlaps(target, applicationJar) || overlaps(target, dependencyDirectory)) {
+            throw new IllegalArgumentException("Image file destination overlaps application files: " + target);
+        }
+        if (mounts.stream().anyMatch(mount -> overlaps(target, mount))) {
+            throw new IllegalArgumentException("Image file destination overlaps a runtime mount: " + target);
+        }
+        fileDestinations.add(target);
+    }
+
+    private static void addEntry(List<ImageEntry> entries, Path source, String destination,
+                                 String permissions, String ownership) {
+        entries.add(new ImageEntry(source.toAbsolutePath().normalize(), destination, permissions, ownership));
+    }
+
+    private static void addDirectoryChain(Map<String, DirectoryMetadata> directories, String path,
+                                          String permissions, String ownership) {
+        if (path.equals("/")) return;
+        String current = "";
+        String[] parts = path.substring(1).split("/");
+        for (int i = 0; i < parts.length; i++) {
+            current += "/" + parts[i];
+            DirectoryMetadata metadata = new DirectoryMetadata(i == parts.length - 1 ? permissions : "755", ownership);
+            directories.putIfAbsent(current, metadata);
+        }
+    }
+
+    private static void addUnique(Set<String> destinations, String path, String description) {
+        if (!destinations.add(path)) throw new IllegalArgumentException("Image path collision for " + description + ": " + path);
+    }
+
+    private static void validateImageConfiguration(String applicationJar, String workingDirectory,
+                                                   String dependencyDirectory) {
+        String jar = safeImagePath(applicationJar, "application JAR path");
+        String workdir = safeImagePath(workingDirectory, "working directory");
+        String libs = safeImagePath(dependencyDirectory, "dependency path");
+        if (overlaps(jar, "/opt/java") || overlaps(libs, "/opt/java") || overlaps(workdir, "/opt/java")) {
+            throw new IllegalArgumentException("Application paths must not overlap /opt/java");
+        }
+        if (workdir.equals(jar) || workdir.startsWith(jar + "/")) {
+            throw new IllegalArgumentException("Working directory must not overlap the application JAR path");
+        }
+        if (overlaps(jar, libs)) throw new IllegalArgumentException("Application JAR and dependency paths overlap");
+    }
+
+    private static String safeImagePath(String path, String description) {
+        if (path == null || !path.startsWith("/") || path.equals("/") || path.contains("\\")
+                || path.indexOf('\0') >= 0 || path.endsWith("/")) {
+            throw new IllegalArgumentException("Unsafe " + description + ": " + path + "; use a normalized absolute Unix path");
+        }
+        for (String part : path.substring(1).split("/", -1)) {
+            if (part.isBlank() || part.equals(".") || part.equals("..")) {
+                throw new IllegalArgumentException("Unsafe " + description + ": " + path + "; use a normalized absolute Unix path");
+            }
+        }
+        return path;
+    }
+
+    private static boolean overlaps(String first, String second) {
+        return first.equals(second) || first.startsWith(second + "/") || second.startsWith(first + "/");
+    }
+
+    private static void validatePermissions(String permissions) {
+        if (permissions == null || !permissions.matches("[0-7]{3,4}")) {
+            throw new IllegalArgumentException("Permissions must be a three- or four-digit octal mode: " + permissions);
+        }
+        FilePermissions.fromOctalString(permissions);
+    }
+
+    private static void validateOwnership(String ownership) {
+        if (ownership == null || !ownership.matches("[A-Za-z0-9._-]+(?::[A-Za-z0-9._-]+)?")) {
+            throw new IllegalArgumentException("Ownership must be a user or user:group value: " + ownership);
+        }
+    }
+
+    private static String parentPath(String path) {
+        int slash = path.lastIndexOf('/');
+        return slash == 0 ? "/" : path.substring(0, slash);
+    }
+
+    private static String value(String value, String fallback) {
+        return value == null || value.isBlank() ? fallback : value;
+    }
+
+    private record DirectoryMetadata(String permissions, String ownership) {}
+    private record ImageEntry(Path source, String destination, String permissions, String ownership) {}
+
     static FileEntriesLayer runtimeLayer(Path runtime) throws IOException {
+        return runtimeLayer(runtime, false);
+    }
+
+    static FileEntriesLayer runtimeLayer(Path runtime, boolean allowExternalFileLinks) throws IOException {
         Path root = runtime.toRealPath();
         var layer = FileEntriesLayer.builder().setName("java-runtime");
-        addRuntime(layer, root, root, AbsoluteUnixPath.get("/opt/java"), new HashSet<>());
+        addRuntime(layer, root, root, AbsoluteUnixPath.get("/opt/java"), new HashSet<>(), allowExternalFileLinks);
         return layer.build();
     }
 
     private static void addRuntime(FileEntriesLayer.Builder layer, Path source, Path root,
-                                   AbsoluteUnixPath destination, Set<Path> ancestors) throws IOException {
-        Path real = source.toRealPath();
-        if (!real.startsWith(root)) throw new IOException("Runtime symlink escapes runtime directory: " + source);
+                                   AbsoluteUnixPath destination, Set<Path> ancestors,
+                                   boolean allowExternalFileLinks) throws IOException {
+        Path real;
+        try {
+            real = source.toRealPath();
+        } catch (java.nio.file.NoSuchFileException e) {
+            if (allowExternalFileLinks && fileName(source).equals("src.zip")) return;
+            throw e;
+        }
+        if (!real.startsWith(root)) {
+            if (allowExternalFileLinks && Files.isRegularFile(real)) {
+                layer.addEntry(real, destination, FilePermissions.fromOctalString(Files.isExecutable(real) ? "755" : "644"));
+                return;
+            }
+            // Some distro JDKs link optional documentation outside the toolchain.
+            if (allowExternalFileLinks && fileName(source).equals("docs") && Files.isDirectory(real)) return;
+            throw new IOException("Runtime symlink escapes runtime directory: " + source);
+        }
         boolean directory = Files.isDirectory(real);
         if (!directory && !Files.isRegularFile(real)) throw new IOException("Unsupported runtime file: " + source);
         // Materialize internal links so absolute host paths cannot leak into the container.
@@ -348,7 +698,7 @@ final class ImageBuilder {
             try (var paths = Files.list(real)) {
                 for (Path child : paths.sorted(Comparator.comparing(ImageBuilder::fileName)).toList()) {
                     if (fileName(child).startsWith(".slim-jre-")) continue;
-                    addRuntime(layer, child, root, destination.resolve(fileName(child)), ancestors);
+                    addRuntime(layer, child, root, destination.resolve(fileName(child)), ancestors, allowExternalFileLinks);
                 }
             }
             ancestors.remove(real);

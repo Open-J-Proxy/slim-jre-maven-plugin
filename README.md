@@ -3,25 +3,29 @@
 Build two container images in one Maven invocation:
 
 - **Slim:** a custom slim JRE with detected and explicitly added JDK modules.
-- **Full:** a complete JRE with **every module available in the selected JDK**,
-  including modules the application does not use. No modules are trimmed.
+- **Full:** the selected full JDK, retaining its command-line tools, modules,
+  native libraries, and runtime paths.
 
-`jlink` creates both JREs from the JDK's `jmods` (module files); full can also
-include tool modules. Jib Core packages each JRE with your unchanged application
-and chosen base image. No Dockerfile is required; both variants default to enabled.
+`jlink` creates the slim JRE from the JDK's `jmods` (module files). The full
+variant copies the selected JDK. Jib Core packages each runtime with your
+unchanged application and chosen base image. No Dockerfile is required; both
+variants default to enabled.
 
 ```mermaid
 flowchart LR
     App["Application"] --> Scan["jdeps: detect modules"]
     Scan --> Link["jlink"]
     Modules["JDK jmods"] --> Link
-    Link --> Runtimes["Slim / full JREs"]
+    Link --> Slim["Slim JRE"]
+    Jdk["Selected full JDK"] --> Full["Full JDK"]
+    Slim --> Runtimes["Slim / full variants"]
+    Full --> Runtimes
     Runtimes --> Jib["Jib Core: assemble images"]
     App --> Jib
     Jib --> Images["Slim / full images"]
 ```
 
-Slim links detected and configured modules; full links all available modules.
+Slim links detected and configured modules; full includes the entire selected JDK.
 Jib Core adds the base image and handles Docker, registry or tar delivery;
 see [Jib's role](docs/jib.md#why-and-when-is-jib-core-used).
 
@@ -32,20 +36,16 @@ correctness. See [limitations](docs/troubleshooting.md#runtime-builds-but-the-ap
 
 Use a released version from Maven Central (`0.1.0` shown).
 
-Prerequisites for this Alpine example:
+Prerequisites:
 
 - Maven 3.9.9+ running on Java 17+.
 - A packaged executable application JAR.
-- Linux with an **Alpine-compatible (musl) full JDK 17+** containing `jdeps`,
-  `jlink` and `jmods`.
-- The JDK and base image must use the same CPU architecture.
-- Alpine needs the JDK's and application's native libraries; see
-  [base preparation](docs/docker.md#runtime-and-platform-compatibility).
+- Linux with a full JDK 17+ containing `jdeps`, `jlink` and `jmods`.
+- A base image matching the JDK architecture and libc family, with required
+  native libraries; see [platform requirements](docs/docker.md#runtime-and-platform-requirements).
 - A running Docker daemon for `dockerBuild`.
 
-**musl** is a small C standard library used by Alpine to keep its OS lightweight.
-Java's native code depends on that library: use a musl-built JDK for Alpine.
-A JRE built for glibc (common on other Linux distributions) may not start there.
+Use a musl-built JDK with a musl base and a glibc-built JDK with a glibc base.
 
 Add this to the application project's `pom.xml` (merge into existing
 `<build><plugins>` if present):
@@ -58,7 +58,7 @@ Add this to the application project's `pom.xml` (merge into existing
       <artifactId>slim-jre-maven-plugin</artifactId>
       <version>0.1.0</version>
       <configuration>
-        <fromImage>alpine:3.21</fromImage>
+        <fromImage>your-compatible-linux-base:tag</fromImage>
       </configuration>
       <executions>
         <execution>
@@ -74,7 +74,7 @@ Add this to the application project's `pom.xml` (merge into existing
 - `fromImage` selects the required OS base; Java comes from your local JDK.
 - The execution binds `dockerBuild` to Maven's `package` phase, so packaging
   also creates both images in local Docker. Plugin declaration alone does not bind it.
-- For [image names, aliases and variant switches](docs/docker.md#choose-names-tags-and-variants)
+- For [image names, aliases and variant switches](docs/docker.md#names-variants-and-aliases)
   or other settings, see the [configuration reference](docs/configuration.md).
 
 ```sh
@@ -90,7 +90,7 @@ Boot or Shade repackaging. Without the execution, use
 | Your question | Guide |
 | --- | --- |
 | How do I set up packaging or generate just a runtime? | [Getting started](docs/getting-started.md) |
-| How do I run, name or publish images (including OJP)? | [Docker](docs/docker.md) |
+| How do I run, name or publish images? | [Docker](docs/docker.md) |
 | Can I build without Docker, and how does this differ from Jib? | [Jib-style goals](docs/jib.md) |
 | How do I package and test a Boot application? | [Spring Boot](docs/spring-boot.md) |
 | Why did analysis, startup or publication fail? | [Troubleshooting](docs/troubleshooting.md) |
