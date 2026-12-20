@@ -4,7 +4,7 @@
   <modelVersion>4.0.0</modelVersion>
   <groupId>org.openjproxy</groupId>
   <artifactId>slim-jre-maven-plugin</artifactId>
-  <version>0.0.3-SNAPSHOT</version>
+  <version>0.0.3</version>
   <packaging>maven-plugin</packaging>
   <name>Slim JRE Maven Plugin</name>
   <description>Build a custom Java runtime from application dependencies using jdeps and jlink.</description>

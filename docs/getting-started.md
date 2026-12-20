@@ -7,7 +7,7 @@
 - For containers, Linux and a compatible JDK/base/deployment platform.
 
 Check `mvn -version`; see [base selection](docker.md#runtime-and-platform-compatibility).
-Use a released version from Maven Central (`0.0.2` shown).
+Use a released version from Maven Central (`0.0.3` shown).
 
 ## How do I build both container images?
 
@@ -21,7 +21,7 @@ Replace the example base reference with the one you selected, then start Docker:
     <plugin>
       <groupId>org.openjproxy</groupId>
       <artifactId>slim-jre-maven-plugin</artifactId>
-      <version>0.0.2</version>
+      <version>0.0.3</version>
       <configuration>
         <fromImage>your-compatible-linux-base:tag</fromImage>
       </configuration>
@@ -76,5 +76,5 @@ application correctness; see [configuration](configuration.md).
 For parameter help:
 
 ```sh
-mvn org.openjproxy:slim-jre-maven-plugin:0.0.2:help -Ddetail=true
+mvn org.openjproxy:slim-jre-maven-plugin:0.0.3:help -Ddetail=true
 ```

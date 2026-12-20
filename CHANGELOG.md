@@ -4,6 +4,8 @@ Newest first; see [README](README.md) for usage.
 
 ## Unreleased
 
+## 0.0.3 - 2026-12-20
+
 ## 0.0.2 - 2026-12-20
 
 - Separate dependency analysis from image packaging; avoid copying Maven
