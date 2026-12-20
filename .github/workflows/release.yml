@@ -4,22 +4,26 @@
 #
 # OVERVIEW
 # --------
-# Job "prepare" (no secrets, no approval needed):
-#   1. Computes the release version and the next development version
+# Job "approval" (skipped for dry runs):
+#   1. Waits for approval by rrobetti through the "release" environment and
+#      verifies that approval through the GitHub API (fails closed)
+#
+# Job "prepare" (no secrets):
+#   2. Computes the release version and the next development version
 #      (see VERSION SCHEME below)
-#   2. Sets the release version in pom.xml and runs the full build with the
+#   3. Sets the release version in pom.xml and runs the full build with the
 #      release profile (tests, sources, Javadoc; signing skipped)
-#   3. Writes the computed versions to the job summary for the approver
+#   4. Writes the computed versions to the job summary for the approver
 #
 # Job "release" (skipped for dry runs):
-#   4. Waits for approval by rrobetti through the "release" environment and
+#   5. Waits for another approval by rrobetti through the "release" environment and
 #      verifies that approval through the GitHub API (fails closed)
-#   5. Verifies branch/tag push access and required secrets before publishing
-#   6. Deploys the signed plugin JAR, sources and Javadoc to Maven Central
-#   7. Updates documentation and CHANGELOG to the new release version
-#   8. Creates the v<version> tag on the release commit
-#   9. Bumps pom.xml to the next development version
-#  10. Pushes commits and tag, then creates a GitHub Release with
+#   6. Verifies branch/tag push access and required secrets before publishing
+#   7. Deploys the signed plugin JAR, sources and Javadoc to Maven Central
+#   8. Updates documentation and CHANGELOG to the new release version
+#   9. Creates the v<version> tag on the release commit
+#  10. Bumps pom.xml to the next development version
+#  11. Pushes commits and tag, then creates a GitHub Release with
 #      auto-generated release notes
 #
 # VERSION SCHEME
@@ -53,7 +57,7 @@
 #
 # APPROVAL
 # --------
-#   The "release" job uses the "release" environment. Configure it in
+#   The "approval" and "release" jobs use the "release" environment. Configure it in
 #   Settings → Environments → release with rrobetti as the required reviewer
 #   and store the secrets below as environment secrets. The job additionally
 #   verifies through the API that rrobetti approved the run, so publishing
@@ -104,8 +108,32 @@ env:
   VERSIONS_PLUGIN: org.codehaus.mojo:versions-maven-plugin:2.25.3
 
 jobs:
+  approval:
+    name: Approve release build
+    if: ${{ !inputs.dry_run }}
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      actions: read
+    steps:
+      - name: Verify approval by ${{ env.RELEASE_APPROVER }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          approvers="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/approvals" \
+            --jq '.[] | select(.state == "approved") | select(any(.environments[]; .name == "release")) | .user.login')"
+          if ! grep -qxF "${RELEASE_APPROVER}" <<< "${approvers}"; then
+            echo "::error::This release must be approved by @${RELEASE_APPROVER} through the 'release' environment. Configure it in Settings → Environments → release with ${RELEASE_APPROVER} as the required reviewer."
+            exit 1
+          fi
+          echo "Release approved by @${RELEASE_APPROVER}."
+
   prepare:
     name: Compute versions and verify build
+    needs: approval
+    if: ${{ !cancelled() && (inputs.dry_run || needs.approval.result == 'success') }}
     runs-on: ubuntu-latest
     outputs:
       sha: ${{ steps.versions.outputs.sha }}
