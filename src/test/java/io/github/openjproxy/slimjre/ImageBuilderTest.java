@@ -341,6 +341,49 @@ class ImageBuilderTest {
     }
 
     @Test @EnabledOnOs(OS.LINUX)
+    void dependencyPackagingCanBeDisabledWithoutExcludingDependenciesFromAnalysis() throws Exception {
+        helloApplication();
+        Path source = root.resolve("Dependency.java");
+        Files.writeString(source, "public class Dependency { java.sql.Connection connection; }");
+        assertEquals(0, ToolProvider.getSystemJavaCompiler().run(null, null, null,
+                "-d", root.toString(), source.toString()));
+        Path dependency = root.resolve("dependency.jar");
+        try (var jar = new JarOutputStream(Files.newOutputStream(dependency))) {
+            jar.putNextEntry(new JarEntry("Dependency.class"));
+            jar.write(Files.readAllBytes(root.resolve("Dependency.class")));
+            jar.closeEntry();
+        }
+        var config = new RuntimeBuilder.Config(artifact, Path.of(System.getProperty("java.home")),
+                root.resolve("runtime"), root.resolve("report.txt"), root.resolve("report.json"), root.toString(),
+                List.of(dependency.toFile()), List.of(), List.of(), false, 120, true, true, 2, true, true, true,
+                false, false, List.of(), Map.of());
+        for (boolean include : List.of(true, false)) {
+            var s = settings("app");
+            var selected = new ImageBuilder.Settings(s.destination(), s.base(), s.mainClass(), s.jvmFlags(),
+                    s.args(), s.environment(), s.user(), s.offline(), true, false, null, null,
+                    List.of(), List.of(), include);
+            new ImageBuilder(config, selected, new SystemStreamLog()).build(ImageBuilder.Target.TAR);
+            assertTrue(modules(config.output()).contains("java.sql"), "Dependency must still be analyzed");
+            Set<String> entries = new HashSet<>();
+            try (var in = new TarArchiveInputStream(Files.newInputStream(root.resolve("slim-jre-images/slim.tar")))) {
+                for (var entry = in.getNextEntry(); entry != null; entry = in.getNextEntry()) {
+                    if (entry.isDirectory() || entry.getName().endsWith(".json")) continue;
+                    byte[] bytes = in.readAllBytes();
+                    var stream = bytes.length > 2 && bytes[0] == 0x1f && bytes[1] == (byte) 0x8b
+                            ? new GzipCompressorInputStream(new ByteArrayInputStream(bytes)) : new ByteArrayInputStream(bytes);
+                    try (var layer = new TarArchiveInputStream(stream)) {
+                        for (var file = layer.getNextEntry(); file != null; file = layer.getNextEntry()) {
+                            entries.add(file.getName());
+                        }
+                    }
+                }
+            }
+            assertTrue(entries.contains("app/app.jar"));
+            assertEquals(include, entries.stream().anyMatch(name -> name.startsWith("app/libs/") && name.endsWith(".jar")));
+        }
+    }
+
+    @Test @EnabledOnOs(OS.LINUX)
     void runtimePermissionsAndInternalLinksAreSafeAndExternalLinksAreRejected() throws Exception {
         Path runtime = Files.createDirectories(root.resolve("runtime"));
         Path bin = Files.createDirectories(runtime.resolve("bin"));

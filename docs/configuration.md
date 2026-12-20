@@ -95,10 +95,14 @@ The following apply to `build`, `dockerBuild`, and `buildTar`:
 | `args` | POM list | Application arguments in the container. |
 | `environment` | POM map | Container environment; do not embed secrets. |
 | `user` | `slimjre.user` | `65532:65532`; non-root user and group. |
+| `packageDependencies` | `slimjre.packageDependencies` | `true`; copy analyzed dependency JARs into the image. Set to `false` for self-contained artifacts whose dependencies are already bundled. Analysis still includes the dependencies. |
 
 `args`/`environment` configure containers;
 `applicationArguments`/`applicationEnvironment` configure opt-in local validation.
 Assembly does not otherwise execute the application. See [container usage](docker.md).
+When dependency packaging is disabled, any external JARs required at runtime
+must be supplied separately; this also applies to JARs from
+`additionalDependenciesDirectory`.
 
 ### What are the naming and variant constraints?
 

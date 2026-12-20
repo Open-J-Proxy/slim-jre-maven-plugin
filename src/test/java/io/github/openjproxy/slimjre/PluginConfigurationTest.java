@@ -24,6 +24,8 @@ class PluginConfigurationTest {
                     assertTrue(Pattern.compile("<parameter>\\s*<name>fromImage</name>.*?<required>true</required>",
                             Pattern.DOTALL).matcher(mojo.group()).find(), goal);
                     assertTrue(mojo.group().contains("65532:65532"), goal);
+                    assertTrue(mojo.group().contains("<packageDependencies implementation=\"boolean\" default-value=\"true\">"
+                            + "${slimjre.packageDependencies}</packageDependencies>"), goal);
                     for (String variant : java.util.List.of("Slim", "Full")) {
                         assertTrue(mojo.group().contains("<build" + variant
                                 + " implementation=\"boolean\" default-value=\"true\">${slimjre.build"
