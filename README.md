@@ -15,21 +15,26 @@ variants default to enabled.
 
 ```mermaid
 flowchart LR
-    App["Application"] --> Scan["jdeps: detect modules"]
-    Scan --> Link["jlink"]
-    Modules["JDK jmods"] --> Link
-    Link --> Slim["Slim JRE"]
-    Jdk["Selected full JDK"] --> Full["Full JDK"]
-    Slim --> Runtimes["Slim / full variants"]
+    App["1. Application"] --> Scan["1. jdeps: detect modules"]
+    Jdk["2. Selected JDK"] --> Link["2. jlink: slim JRE"]
+    Modules["2. JDK jmods"] --> Link
+    Jdk --> Full["2. Copy full JDK"]
+    Scan --> Link
+    Link --> Runtimes["3. Slim / full runtimes"]
     Full --> Runtimes
-    Runtimes --> Jib["Jib Core: assemble images"]
-    App --> Jib
-    Jib --> Images["Slim / full images"]
+    App --> Jib["3. Jib Core: assemble image"]
+    Runtimes --> Jib
+    Jib --> Docker["4. Docker"]
+    Jib --> Registry["4. Registry"]
+    Jib --> Tar["4. Tar archive"]
 ```
 
-Slim links detected and configured modules; full includes all selected JDK runtime modules and tools.
-Jib Core adds the base image and handles Docker, registry or tar delivery;
-see [Jib's role](docs/jib.md#why-and-when-is-jib-core-used).
+1. **Analyze:** `jdeps` finds the JDK modules used by the application.
+2. **Create runtimes:** `jlink` builds the slim JRE; the full JDK is copied.
+3. **Assemble:** Jib Core combines the runtime, application, and base image.
+4. **Deliver:** choose Docker, a registry, or a tar archive.
+
+See [Jib's role](docs/jib.md#why-and-when-is-jib-core-used) for delivery details.
 
 Test both images: static analysis and launcher checks do not prove application
 correctness. See [limitations](docs/troubleshooting.md#runtime-builds-but-the-application-fails).
