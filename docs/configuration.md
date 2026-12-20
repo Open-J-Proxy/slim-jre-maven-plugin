@@ -5,13 +5,13 @@ Goal and parameter reference; start with [getting started](getting-started.md).
 ## How do I add a module that analysis misses?
 
 Add dynamically required modules in the application POM's `<build><plugins>`.
-Use a released version from Maven Central (`0.0.3` shown).
+Use a released version from Maven Central (`0.0.4` shown).
 
 ```xml
 <plugin>
   <groupId>org.openjproxy</groupId>
   <artifactId>slim-jre-maven-plugin</artifactId>
-  <version>0.0.3</version>
+  <version>0.0.4</version>
   <configuration>
     <additionalModules>
       <additionalModule>java.sql</additionalModule>
