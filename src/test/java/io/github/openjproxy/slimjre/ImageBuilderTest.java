@@ -369,6 +369,8 @@ class ImageBuilderTest {
         assertEquals("1234:2345", entries.get("/etc/service/nested/settings.yml").getOwnership());
         assertEquals("775", entries.get("/opt/service").getPermissions().toOctalString());
         assertEquals("1234:2345", entries.get("/opt/service/service.jar").getOwnership());
+        assertFalse(entries.containsKey("/opt"));
+        assertFalse(entries.containsKey("/opt/java"));
         assertEquals(List.of("/opt/java/bin/java", "-Xmx256m", "-jar", "/opt/service/service.jar"),
                 ImageBuilder.entrypoint(artifact, null, List.of("-Xmx256m"), "/opt/service/service.jar",
                         "jar", "/opt/service/libs"));
@@ -715,6 +717,19 @@ class ImageBuilderTest {
                 + "java.nio.file.Files.createDirectories(log.getParent()); "
                 + "java.nio.file.Files.writeString(log, \"container probe\"); "
                 + "java.nio.file.Files.writeString(java.nio.file.Path.of(\"writable.txt\"), \"non-root writable\"); "
+                + "java.nio.file.Path opt = java.nio.file.Path.of(\"/opt\"); "
+                + "java.nio.file.Path javaRuntime = java.nio.file.Path.of(\"/opt/java\"); "
+                + "try { java.nio.file.Files.createFile(opt.resolve(\"ancestor-write-probe\")); "
+                + "throw new AssertionError(\"/opt is writable by the non-root application user\"); } "
+                + "catch (java.nio.file.AccessDeniedException expected) {} "
+                + "try { java.nio.file.Files.createFile(javaRuntime.resolve(\"sibling-write-probe\")); "
+                + "throw new AssertionError(\"/opt/java is writable by the non-root application user\"); } "
+                + "catch (java.nio.file.AccessDeniedException expected) {} "
+                + "Integer optUid = (Integer) java.nio.file.Files.getAttribute(opt, \"unix:uid\"); "
+                + "Integer javaUid = (Integer) java.nio.file.Files.getAttribute(javaRuntime, \"unix:uid\"); "
+                + "Integer appUid = (Integer) java.nio.file.Files.getAttribute(java.nio.file.Path.of(\"/opt/ojp\"), \"unix:uid\"); "
+                + "if (optUid == 65532 || javaUid == 65532) throw new AssertionError(\"base ancestor ownership changed\"); "
+                + "if (appUid != 65532) throw new AssertionError(\"application directory ownership: \" + appUid); "
                 + "if (!\"/opt/app-data\".equals(System.getenv(\"APP_DATA_PATH\"))) throw new AssertionError(\"data path\"); "
                 + "if (!\"mounted\".equals(java.nio.file.Files.readString(java.nio.file.Path.of(System.getenv(\"APP_DATA_PATH\"), \"mounted.txt\")))) "
                 + "throw new AssertionError(\"runtime mount\"); "
@@ -742,7 +757,7 @@ class ImageBuilderTest {
                 "-Dapp.log.file=/tmp/test-logs/app.log"), List.of(),
                 Map.of("APP_DATA_PATH", "/opt/baked-data"), "65532:65532", false,
                 true, true, null, null, List.of(aliasTag + "-slim"), List.of(aliasTag + "-full"),
-                false, "/app/app.jar", "/app", "auto", "755", "65532:65532", List.of(),
+                false, "/opt/ojp/ojp-server.jar", "/opt/ojp", "auto", "755", "65532:65532", List.of(),
                 List.of("/opt/app-data"), List.of(), null);
         try {
             new ImageBuilder(config(List.of()), settings, new SystemStreamLog()).build(ImageBuilder.Target.DOCKER);
