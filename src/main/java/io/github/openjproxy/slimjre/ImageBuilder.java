@@ -51,7 +51,8 @@ final class ImageBuilder {
                     String applicationJarPath, String workingDirectory, String launcher,
                     String applicationDirectoryPermissions, String applicationDirectoryOwnership,
                     List<ImageFile> files, List<String> mounts, List<File> externalDependencies,
-                    Path externalDependenciesDirectory, List<File> projectDependencies) {
+                    Path externalDependenciesDirectory, List<File> projectDependencies,
+                    Path fullJdkHome, boolean omitJmodsFromFull) {
         Settings(String destination, String base, String mainClass, List<String> jvmFlags,
                  List<String> args, Map<String, String> environment, String user, boolean offline,
                  boolean buildSlim, boolean buildFull, String slimImage, String fullImage,
@@ -66,7 +67,8 @@ final class ImageBuilder {
                  List<String> slimTags, List<String> fullTags, boolean packageDependencies) {
             this(destination, base, mainClass, jvmFlags, args, environment, user, offline, buildSlim,
                     buildFull, slimImage, fullImage, slimTags, fullTags, packageDependencies,
-                    "/app/app.jar", "/app", "auto", "755", null, List.of(), List.of(), List.of(), null);
+                    "/app/app.jar", "/app", "auto", "755", null, List.of(), List.of(), List.of(), null,
+                    null, null, false);
         }
 
         Settings(String destination, String base, String mainClass, List<String> jvmFlags,
@@ -87,7 +89,7 @@ final class ImageBuilder {
                     buildFull, slimImage, fullImage, slimTags, fullTags, packageDependencies,
                     applicationJarPath, workingDirectory, launcher, applicationDirectoryPermissions,
                     applicationDirectoryOwnership, files, mounts, externalDependencies,
-                    externalDependenciesDirectory, null);
+                    externalDependenciesDirectory, null, null, false);
         }
 
         Settings(String destination, String base, String mainClass, List<String> jvmFlags,
@@ -98,31 +100,11 @@ final class ImageBuilder {
                  String applicationDirectoryPermissions, String applicationDirectoryOwnership,
                  List<ImageFile> files, List<String> mounts, List<File> externalDependencies,
                  Path externalDependenciesDirectory, List<File> projectDependencies) {
-            this.destination = destination;
-            this.base = base;
-            this.mainClass = mainClass;
-            this.jvmFlags = jvmFlags;
-            this.args = args;
-            this.environment = environment;
-            this.user = user;
-            this.offline = offline;
-            this.buildSlim = buildSlim;
-            this.buildFull = buildFull;
-            this.slimImage = slimImage;
-            this.fullImage = fullImage;
-            this.slimTags = slimTags;
-            this.fullTags = fullTags;
-            this.packageDependencies = packageDependencies;
-            this.applicationJarPath = applicationJarPath;
-            this.workingDirectory = workingDirectory;
-            this.launcher = launcher;
-            this.applicationDirectoryPermissions = applicationDirectoryPermissions;
-            this.applicationDirectoryOwnership = applicationDirectoryOwnership;
-            this.files = files;
-            this.mounts = mounts;
-            this.externalDependencies = externalDependencies;
-            this.externalDependenciesDirectory = externalDependenciesDirectory;
-            this.projectDependencies = projectDependencies;
+            this(destination, base, mainClass, jvmFlags, args, environment, user, offline, buildSlim,
+                    buildFull, slimImage, fullImage, slimTags, fullTags, packageDependencies,
+                    applicationJarPath, workingDirectory, launcher, applicationDirectoryPermissions,
+                    applicationDirectoryOwnership, files, mounts, externalDependencies,
+                    externalDependenciesDirectory, projectDependencies, null, false);
         }
     }
 
@@ -150,8 +132,12 @@ final class ImageBuilder {
         List<String> entrypoint = entrypoint(runtime.artifact(), settings.mainClass, settings.jvmFlags,
                 jarPath, settings.launcher, dependencyDirectory);
         if (settings.user == null || settings.user.isBlank()) throw new IllegalArgumentException("Container user must not be empty");
-        new RuntimeBuilder(runtime, log).validateJdk("build");
-        Platform platform = platform(runtime.jdkHome().resolve("bin/java"), System.getProperty("os.name"), System.getProperty("os.arch"));
+        new RuntimeBuilder(runtime, log).validateJdk("build", settings.buildSlim);
+        Path fullJdk = settings.fullJdkHome == null
+                ? runtime.jdkHome()
+                : settings.fullJdkHome.toRealPath();
+        if (settings.buildFull) validateFullJdk(runtime.jdkHome(), fullJdk);
+        Platform platform = platform(fullJdk.resolve("bin/java"), System.getProperty("os.name"), System.getProperty("os.arch"));
         List<File> dependencies = new ArrayList<>();
         if (settings.packageDependencies) {
             dependencies.addAll(settings.projectDependencies == null
@@ -178,6 +164,7 @@ final class ImageBuilder {
         checkReports(configs);
         Path imageDirectory = Path.of(runtime.buildDirectory()).toAbsolutePath().normalize().resolve("slim-jre-images");
         List<Path> protectedPaths = new ArrayList<>(List.of(runtime.artifact(), runtime.jdkHome()));
+        if (settings.fullJdkHome != null) protectedPaths.add(settings.fullJdkHome);
         protectedPaths.addAll(List.of(runtime.output(), runtime.report(), runtime.jsonReport()));
         if (settings.base.startsWith("tar://")) protectedPaths.add(Path.of(settings.base.substring("tar://".length())));
         Set<Path> disabledTars = new HashSet<>();
@@ -196,7 +183,7 @@ final class ImageBuilder {
                 new RuntimeBuilder(runtime, log).run("build");
                 imageRuntime = runtime.output();
             } else {
-                imageRuntime = runtime.jdkHome();
+                imageRuntime = settings.fullJdkHome == null ? runtime.jdkHome() : settings.fullJdkHome.toRealPath();
             }
             JibContainerBuilder builder = container(imageRuntime, application, entrypoint, platform,
                     workdir, variant.equals("full"));
@@ -254,7 +241,7 @@ final class ImageBuilder {
         }
         return baseBuilder(settings.base)
                 .setPlatforms(Set.of(platform))
-                .addFileEntriesLayer(runtimeLayer(runtimeDirectory, fullJdk))
+                .addFileEntriesLayer(runtimeLayer(runtimeDirectory, fullJdk, settings.omitJmodsFromFull && fullJdk))
                 .addFileEntriesLayer(application)
                 .setVolumes(volumes)
                 .setEntrypoint(entrypoint)
@@ -407,6 +394,47 @@ final class ImageBuilder {
                     + ": " + java + "; select a Linux " + arch + " JDK using slimjre.jdkHome or a Maven JDK toolchain");
         }
         return new Platform(arch, "linux");
+    }
+
+    private static void validateFullJdk(Path buildJdk, Path fullJdk) throws IOException {
+        if (!Files.isDirectory(fullJdk)) {
+            throw new IOException("Full JDK home not found: " + fullJdk
+                    + "; select an existing JDK with slimjre.fullJdkHome");
+        }
+        Path java = fullJdk.resolve("bin/java");
+        if (Files.isSymbolicLink(java)) java = java.toRealPath();
+        if (!Files.isRegularFile(java) || !Files.isExecutable(java)) {
+            throw new IOException("Full JDK java executable not found or not executable: " + java
+                    + "; select a matching JDK with slimjre.fullJdkHome");
+        }
+        if (Files.isSameFile(buildJdk, fullJdk)) return;
+        Map<String, String> buildRelease = readRelease(buildJdk);
+        Map<String, String> fullRelease = readRelease(fullJdk);
+        for (String key : List.of("JAVA_VERSION", "JAVA_RUNTIME_VERSION", "OS_ARCH", "LIBC", "LIBC_TYPE")) {
+            String left = buildRelease.get(key);
+            String right = fullRelease.get(key);
+            if (left != null && right != null && !left.equals(right)) {
+                throw new IOException("Full JDK does not match build JDK " + key + ": "
+                        + left + " != " + right + "; use matching JDK version, architecture, and libc");
+            }
+        }
+    }
+
+    private static Map<String, String> readRelease(Path jdk) throws IOException {
+        Map<String, String> result = new LinkedHashMap<>();
+        Path release = jdk.resolve("release");
+        if (!Files.isRegularFile(release)) return result;
+        for (String line : Files.readAllLines(release)) {
+            int separator = line.indexOf('=');
+            if (separator <= 0) continue;
+            String key = line.substring(0, separator).trim();
+            String value = line.substring(separator + 1).trim();
+            if (value.length() >= 2 && value.startsWith("\"") && value.endsWith("\"")) {
+                value = value.substring(1, value.length() - 1);
+            }
+            result.put(key, value);
+        }
+        return result;
     }
 
     static FileEntriesLayer applicationLayer(Path artifact, List<File> dependencies) throws Exception {
@@ -664,15 +692,23 @@ final class ImageBuilder {
     }
 
     static FileEntriesLayer runtimeLayer(Path runtime, boolean allowExternalFileLinks) throws IOException {
+        return runtimeLayer(runtime, allowExternalFileLinks, false);
+    }
+
+    static FileEntriesLayer runtimeLayer(Path runtime, boolean allowExternalFileLinks,
+                                         boolean omitJmods) throws IOException {
         Path root = runtime.toRealPath();
         var layer = FileEntriesLayer.builder().setName("java-runtime");
-        addRuntime(layer, root, root, AbsoluteUnixPath.get("/opt/java"), new HashSet<>(), allowExternalFileLinks);
+        addRuntime(layer, root, root, AbsoluteUnixPath.get("/opt/java"), new HashSet<>(), allowExternalFileLinks, omitJmods);
         return layer.build();
     }
 
     private static void addRuntime(FileEntriesLayer.Builder layer, Path source, Path root,
                                    AbsoluteUnixPath destination, Set<Path> ancestors,
-                                   boolean allowExternalFileLinks) throws IOException {
+                                   boolean allowExternalFileLinks, boolean omitJmods) throws IOException {
+        if (omitJmods && source.toAbsolutePath().normalize().equals(root.resolve("jmods").toAbsolutePath().normalize())) {
+            return;
+        }
         Path real;
         try {
             real = source.toRealPath();
@@ -698,7 +734,8 @@ final class ImageBuilder {
             try (var paths = Files.list(real)) {
                 for (Path child : paths.sorted(Comparator.comparing(ImageBuilder::fileName)).toList()) {
                     if (fileName(child).startsWith(".slim-jre-")) continue;
-                    addRuntime(layer, child, root, destination.resolve(fileName(child)), ancestors, allowExternalFileLinks);
+                    addRuntime(layer, child, root, destination.resolve(fileName(child)), ancestors,
+                            allowExternalFileLinks, omitJmods);
                 }
             }
             ancestors.remove(real);

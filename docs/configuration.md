@@ -85,6 +85,9 @@ The following apply to `build`, `dockerBuild`, and `buildTar`:
 | `toImage` | `slimjre.to.image` | Naming template; defaults to `${project.artifactId}:${project.version}` for Docker/tar. Derived tags receive `-slim`/`-full`. Registry builds require this or explicit names for every enabled variant. |
 | `buildSlim` | `slimjre.buildSlim` | `true`; generate the slim runtime and image. |
 | `buildFull` | `slimjre.buildFull` | `true`; package the selected full JDK as an image. |
+| `fullJdkHome` | `slimjre.fullJdkHome` | Optional separate JDK home for the full image. Use this when the slim build JDK provides jmods but the runtime JDK distribution does not. It must match the selected build JDK in Java version, architecture, and libc. |
+| `omitJmodsFromFull` | `slimjre.omitJmodsFromFull` | `false`; omit the build-only `jmods` directory from the packaged full JDK while retaining runtime modules, tools, libraries, and unrelated JDK files. |
+| `excludeJmodsFromFull` | `slimjre.excludeJmodsFromFull` | `false`; compatibility alias for `omitJmodsFromFull`. |
 | `slimImage` | `slimjre.slim.image` | Optional exact slim image reference, overriding the derived name; no suffix is added. |
 | `fullImage` | `slimjre.full.image` | Optional exact full image reference, overriding the derived name; no suffix is added. |
 | `slimTags` | POM list | Additional bare tags for the slim image's repository, e.g. `1.0.0-slim`. Same image, not another runtime build. |
@@ -116,6 +119,13 @@ dependency packaging disabled to avoid duplicate JARs.
 boundaries without shell parsing. Runtime environment overrides (for example
 `docker run -e NAME=value`) replace image defaults. Assembly does not otherwise
 execute the application. See [container usage](docker.md).
+
+The full JDK contains runtime module data under `lib/modules`; distributable
+`jmods/*.jmod` archives are build-time inputs used by `jlink` and `jmod`. Use
+`fullJdkHome` to package a separate full runtime JDK, or
+`omitJmodsFromFull=true` to keep unrelated JDK files and tools while omitting
+the build-only `jmods` directory. Different build and full JDK homes must match
+their Java version, architecture, and libc.
 
 ### What are the naming and variant constraints?
 

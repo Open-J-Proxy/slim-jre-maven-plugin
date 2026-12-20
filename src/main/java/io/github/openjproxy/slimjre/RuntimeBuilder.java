@@ -117,6 +117,14 @@ final class RuntimeBuilder {
     }
 
     void validateJdk(String goal) throws IOException {
+        validateJdk(goal, true);
+    }
+
+    void validateJdk(String goal, boolean requireJmods) throws IOException {
+        if (!requireJmods) {
+            tool("java");
+            return;
+        }
         Path jmods = jdk.resolve("jmods");
         if (Files.isSymbolicLink(jmods) || !Files.isDirectory(jmods)) {
             throw new IOException("JDK jmods directory not found: " + jdk
