@@ -30,7 +30,8 @@ flowchart LR
 ```
 
 1. **Analyze:** `jdeps` finds the JDK modules used by the application.
-2. **Create runtimes:** `jlink` builds the slim JRE; the full JDK is copied.
+2. **Create runtimes:** For the slim variant, `jlink` builds a JRE. For the full
+   variant, the selected JDK is packaged as the runtime.
 3. **Assemble:** Jib Core combines the runtime, application, and base image.
 4. **Deliver:** choose Docker, a registry, or a tar archive.
 
