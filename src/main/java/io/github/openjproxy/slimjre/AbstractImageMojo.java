@@ -22,6 +22,18 @@ public abstract class AbstractImageMojo extends AbstractSlimJreMojo {
     @Parameter(property = "slimjre.buildFull", defaultValue = "true")
     protected boolean buildFull = true;
 
+    /** Optional JDK home for the full image. It may omit jmods and must match jdkHome for build inputs. */
+    @Parameter(property = "slimjre.fullJdkHome")
+    protected File fullJdkHome;
+
+    /** Omit the build-only jmods directory from the full image. */
+    @Parameter(property = "slimjre.omitJmodsFromFull", defaultValue = "false")
+    protected boolean omitJmodsFromFull;
+
+    /** Compatibility alias for omitJmodsFromFull. */
+    @Parameter(property = "slimjre.excludeJmodsFromFull", defaultValue = "false")
+    protected boolean excludeJmodsFromFull;
+
     /** Exact slim image reference, overriding the generated destination. */
     @Parameter(property = "slimjre.slim.image")
     protected String slimImage;
@@ -114,7 +126,9 @@ public abstract class AbstractImageMojo extends AbstractSlimJreMojo {
                     applicationJarPath, workingDirectory, launcher, applicationDirectoryPermissions,
                     applicationDirectoryOwnership, files, mounts, externalDependencies,
                     externalDependenciesDirectory == null ? null : externalDependenciesDirectory.toPath(),
-                    projectDependencies());
+                    projectDependencies(),
+                    fullJdkHome == null ? null : fullJdkHome.toPath(),
+                    omitJmodsFromFull || excludeJmodsFromFull);
             ImageBuilder.imageNames(settings, target);
             if (fromImage == null || fromImage.isBlank()) {
                 throw new IllegalArgumentException("slimjre.from.image is required; choose a base compatible with the selected JDK");

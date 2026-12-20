@@ -244,8 +244,6 @@ class ImageBuilderTest {
             for (var selected : List.of(
                     settings(null, true, false, "test-image:slim", "invalid disabled name",
                             List.of(), List.of("invalid disabled tag")),
-                    settings(null, false, true, "invalid disabled name", "test-image:full",
-                            List.of("invalid disabled tag"), List.of()),
                     settings("test-image", true, true, null, null, List.of(), List.of()))) {
                 var error = assertThrows(IOException.class, () -> new ImageBuilder(missingJmods,
                         selected, new SystemStreamLog()).build(target));
@@ -316,6 +314,18 @@ class ImageBuilderTest {
         assertTrue(paths.contains("/opt/java/bin/javac"));
         assertTrue(paths.contains("/opt/java/bin/jlink"));
         assertTrue(paths.contains("/opt/java/jmods/java.base.jmod"));
+        assertTrue(paths.contains("/opt/java/lib/server/libjvm.so"));
+        assertTrue(paths.contains("/opt/java/bin/java"));
+    }
+
+    @Test void fullJdkLayerCanOmitOnlyJmods() throws Exception {
+        Path jdk = Path.of(System.getProperty("java.home"));
+        var files = ImageBuilder.runtimeLayer(jdk, true, true).getEntries();
+        Set<String> paths = files.stream().map(entry -> entry.getExtractionPath().toString()).collect(java.util.stream.Collectors.toSet());
+        assertFalse(paths.stream().anyMatch(path -> path.equals("/opt/java/jmods")
+                || path.startsWith("/opt/java/jmods/")));
+        assertTrue(paths.contains("/opt/java/bin/javac"));
+        assertTrue(paths.contains("/opt/java/bin/jlink"));
         assertTrue(paths.contains("/opt/java/lib/server/libjvm.so"));
         assertTrue(paths.contains("/opt/java/bin/java"));
     }
