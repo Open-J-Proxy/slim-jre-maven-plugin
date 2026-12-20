@@ -614,10 +614,15 @@ final class RuntimeBuilder {
         if (found.isEmpty()) throw new IOException("Could not parse jdeps module list:\n" + output);
         return found;
     }
-    private static int majorVersion(String version) throws IOException {
-        var m = Pattern.compile("^(\\d+)").matcher(version);
-        if (!m.find()) throw new IOException("Cannot determine JDK version: " + version);
-        return Integer.parseInt(m.group(1));
+    static int majorVersion(String version) throws IOException {
+        Pattern toolVersion = Pattern.compile(
+                "^\\s*(?:openjdk\\s+(?:version\\s+)?)?\"?(\\d+)(?:[._+\\-][A-Za-z0-9._+\\-]*)?\"?\\s*$",
+                java.util.regex.Pattern.CASE_INSENSITIVE);
+        for (String line : version.split("\\R")) {
+            var m = toolVersion.matcher(line);
+            if (m.matches()) return Integer.parseInt(m.group(1));
+        }
+        throw new IOException("Cannot determine JDK version: " + version.trim());
     }
     private static Set<String> modules(List<String> values) {
         Set<String> result = new TreeSet<>();
