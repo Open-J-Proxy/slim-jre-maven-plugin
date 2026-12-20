@@ -115,7 +115,11 @@ paths, duplicate destinations, paths under `/opt/java`, and file/mount
 collisions are rejected. A mount cannot cover the application JAR or packaged
 dependency directory. Writable application directories can be configured with
 `applicationDirectoryPermissions` and `applicationDirectoryOwnership`; set
-these alongside `user` so the non-root process can write there.
+these alongside `user` so the non-root process can write there. The plugin
+sets metadata only on the application's exact directory and its packaged
+directory targets; existing base-image ancestor directories such as `/opt`
+and `/opt/java` are not overwritten when an application is placed beneath
+`/opt/`.
 
 ## Runtime variants and platform requirements
 

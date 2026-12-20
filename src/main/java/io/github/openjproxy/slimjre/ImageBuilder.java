@@ -449,10 +449,10 @@ final class ImageBuilder {
         var layer = FileEntriesLayer.builder().setName("application");
         Path sourceDirectory = artifact.toAbsolutePath().normalize().getParent();
         Map<String, DirectoryMetadata> directories = new TreeMap<>();
-        addDirectoryChain(directories, parentPath(applicationJar), appPermissions, appOwnership);
-        addDirectoryChain(directories, dependencyDirectory, "755", appOwnership);
-        addDirectoryChain(directories, workingDirectory, "755", appOwnership);
-        for (String path : mountPaths) addDirectoryChain(directories, path, "755", appOwnership);
+        addDirectory(directories, parentPath(applicationJar), appPermissions, appOwnership);
+        addDirectory(directories, dependencyDirectory, "755", appOwnership);
+        addDirectory(directories, workingDirectory, "755", appOwnership);
+        for (String path : mountPaths) addDirectory(directories, path, "755", appOwnership);
         List<ImageEntry> fileEntries = new ArrayList<>();
         addUnique(fileDestinations, applicationJar, "application JAR");
         addEntry(fileEntries, artifact, applicationJar, "644", appOwnership);
@@ -536,7 +536,7 @@ final class ImageBuilder {
                 throw new IllegalArgumentException("Image directory destination overlaps the application JAR: " + destination);
             }
             if (fileDestinations.contains(destination)) throw new IllegalArgumentException("Image path collision: " + destination);
-            addDirectoryChain(directories, destination, directoryPermissions, ownership);
+            addDirectory(directories, destination, directoryPermissions, ownership);
             directories.put(destination, new DirectoryMetadata(directoryPermissions, ownership));
             try (var paths = Files.walk(source)) {
                 for (Path child : paths.sorted().toList()) {
@@ -547,7 +547,7 @@ final class ImageBuilder {
                             : destination + "/" + source.relativize(child).toString().replace(File.separatorChar, '/');
                     if (Files.isDirectory(child)) {
                         if (fileDestinations.contains(target)) throw new IllegalArgumentException("Image path collision: " + target);
-                        addDirectoryChain(directories, target, directoryPermissions, ownership);
+                        addDirectory(directories, target, directoryPermissions, ownership);
                         directories.put(target, new DirectoryMetadata(directoryPermissions, ownership));
                     } else if (Files.isRegularFile(child)) {
                         validateConfiguredFileTarget(target, fileDestinations, directories, mounts,
@@ -561,7 +561,7 @@ final class ImageBuilder {
         } else {
             validateConfiguredFileTarget(destination, fileDestinations, directories, mounts,
                     applicationJar, dependencyDirectory);
-            addDirectoryChain(directories, parentPath(destination), "755", ownership);
+            addDirectory(directories, parentPath(destination), "755", ownership);
             addEntry(fileEntries, source, destination, filePermissions, ownership);
         }
     }
@@ -587,16 +587,10 @@ final class ImageBuilder {
         entries.add(new ImageEntry(source.toAbsolutePath().normalize(), destination, permissions, ownership));
     }
 
-    private static void addDirectoryChain(Map<String, DirectoryMetadata> directories, String path,
-                                          String permissions, String ownership) {
+    private static void addDirectory(Map<String, DirectoryMetadata> directories, String path,
+                                     String permissions, String ownership) {
         if (path.equals("/")) return;
-        String current = "";
-        String[] parts = path.substring(1).split("/");
-        for (int i = 0; i < parts.length; i++) {
-            current += "/" + parts[i];
-            DirectoryMetadata metadata = new DirectoryMetadata(i == parts.length - 1 ? permissions : "755", ownership);
-            directories.putIfAbsent(current, metadata);
-        }
+        directories.putIfAbsent(path, new DirectoryMetadata(permissions, ownership));
     }
 
     private static void addUnique(Set<String> destinations, String path, String description) {
