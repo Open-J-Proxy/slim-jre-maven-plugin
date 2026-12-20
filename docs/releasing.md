@@ -9,9 +9,14 @@ Examples do not establish that any release is already published.
 - Authorization for `org.openjproxy` in the Sonatype Central Portal.
 - A Central user token and GPG signing key with a publicly available public key.
 - A `release` environment (Settings → Environments) with **rrobetti** as the
-  required reviewer. Store these secrets there (or as repository secrets):
+  only required reviewer. Environment protection rules must be configured in
+  GitHub; the workflow cannot create the approval prompt itself. If rrobetti
+  starts releases, allow self-review so they can approve them. Store these
+  secrets there (or as repository secrets):
   `CENTRAL_USERNAME`, `CENTRAL_TOKEN`, `GPG_PRIVATE_KEY` (armored private key),
   `GPG_PASSPHRASE`.
+- The `release-dry-run` environment must not have protection rules or secrets.
+  Dry runs use it instead of the protected `release` environment.
 - Optional `RELEASE_TOKEN` (PAT with `repo` scope) if branch or tag rules
   block `github-actions[bot]` from pushing to the release branch.
 
@@ -24,11 +29,12 @@ Never commit or expose tokens, private keys or passphrases.
    the branch (`main` or `lts/X.Y`).
 3. Optionally set **Release version** (see below) and tick **Dry run** to
    validate versions and the release build without publishing.
-4. The `prepare` job computes versions, runs tests and builds sources/Javadoc,
-   and shows the plan in its summary. The `release` job then waits for
-   approval by rrobetti; it also verifies that approval through the API and
-   fails if it is missing.
-5. After approval the workflow deploys to Central and waits until published,
+4. For a full release, approve the `release` job as rrobetti before the build
+   starts. If no prompt appears, check the `release` environment's
+   required-reviewer settings. The workflow fails closed if approval is missing.
+   Dry runs skip approval.
+5. The job computes versions, runs tests and builds sources/Javadoc, and shows
+   the plan in its summary. Full releases then deploy to Central and wait until published,
    updates documented plugin versions and the changelog, tags `v<version>`,
    bumps `pom.xml` to the next SNAPSHOT, pushes, and creates the GitHub Release.
 

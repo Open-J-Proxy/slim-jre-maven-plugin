@@ -4,16 +4,14 @@
 #
 # OVERVIEW
 # --------
-# Job "prepare" (no secrets, no approval needed):
-#   1. Computes the release version and the next development version
+# Job "release":
+#   1. Waits for approval by rrobetti through the "release" environment and
+#      verifies that approval through the GitHub API (skipped for dry runs)
+#   2. Computes the release version and the next development version
 #      (see VERSION SCHEME below)
-#   2. Sets the release version in pom.xml and runs the full build with the
+#   3. Sets the release version in pom.xml and runs the full build with the
 #      release profile (tests, sources, Javadoc; signing skipped)
-#   3. Writes the computed versions to the job summary for the approver
-#
-# Job "release" (skipped for dry runs):
-#   4. Waits for approval by rrobetti through the "release" environment and
-#      verifies that approval through the GitHub API (fails closed)
+#   4. Writes the computed versions to the job summary
 #   5. Verifies branch/tag push access and required secrets before publishing
 #   6. Deploys the signed plugin JAR, sources and Javadoc to Maven Central
 #   7. Updates documentation and CHANGELOG to the new release version
@@ -104,18 +102,29 @@ env:
   VERSIONS_PLUGIN: org.codehaus.mojo:versions-maven-plugin:2.25.3
 
 jobs:
-  prepare:
-    name: Compute versions and verify build
+  release:
+    name: Build and publish
     runs-on: ubuntu-latest
-    outputs:
-      sha: ${{ steps.versions.outputs.sha }}
-      branch: ${{ steps.versions.outputs.branch }}
-      current: ${{ steps.versions.outputs.current }}
-      release: ${{ steps.versions.outputs.release }}
-      next: ${{ steps.versions.outputs.next }}
-      is_prerelease: ${{ steps.versions.outputs.is_prerelease }}
-      is_lts: ${{ steps.versions.outputs.is_lts }}
+    environment: ${{ inputs.dry_run && 'release-dry-run' || 'release' }}
+    permissions:
+      contents: write
+      actions: read
     steps:
+      - name: Verify approval by ${{ env.RELEASE_APPROVER }}
+        if: ${{ !inputs.dry_run }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          approvers="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/approvals" \
+            --jq '.[] | select(.state == "approved") | select(any(.environments[]; .name == "release")) | .user.login')"
+          if ! grep -qxF "${RELEASE_APPROVER}" <<< "${approvers}"; then
+            echo "::error::This release must be approved by @${RELEASE_APPROVER} through the 'release' environment. Configure it in Settings → Environments → release with ${RELEASE_APPROVER} as the required reviewer."
+            exit 1
+          fi
+          echo "Release approved by @${RELEASE_APPROVER}."
+
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
@@ -259,7 +268,7 @@ jobs:
             if [[ "${DRY_RUN}" == "true" ]]; then
               echo "**Mode:** Dry run (nothing will be published)"
             else
-              echo "**Mode:** Full release (awaiting approval by @${RELEASE_APPROVER})"
+              echo "**Mode:** Full release (approved by @${RELEASE_APPROVER})"
             fi
             echo
             echo "| | |"
@@ -271,52 +280,38 @@ jobs:
             echo "| Pre-release | \`${IS_PRERELEASE}\` |"
           } >> "$GITHUB_STEP_SUMMARY"
 
-  release:
-    name: Publish ${{ needs.prepare.outputs.release }}
-    needs: prepare
-    if: ${{ !inputs.dry_run }}
-    runs-on: ubuntu-latest
-    # Requires manual approval by rrobetti before the job starts.
-    # Configure the "release" environment in Settings → Environments
-    # with rrobetti as the required reviewer.
-    environment: release
-    permissions:
-      contents: write   # push commits and tags, create the GitHub Release
-      actions: read     # verify the deployment approval of this run
-    env:
-      GH_TOKEN: ${{ secrets.RELEASE_TOKEN || github.token }}
-      BRANCH: ${{ needs.prepare.outputs.branch }}
-      RELEASE_VERSION: ${{ needs.prepare.outputs.release }}
-      NEXT_VERSION: ${{ needs.prepare.outputs.next }}
-      IS_PRERELEASE: ${{ needs.prepare.outputs.is_prerelease }}
-      IS_LTS: ${{ needs.prepare.outputs.is_lts }}
-    steps:
-      - name: Verify approval by ${{ env.RELEASE_APPROVER }}
-        shell: bash
+      - name: Set publication variables
+        if: ${{ !inputs.dry_run }}
         env:
-          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ steps.versions.outputs.branch }}
+          RELEASE_VERSION: ${{ steps.versions.outputs.release }}
+          NEXT_VERSION: ${{ steps.versions.outputs.next }}
+          IS_PRERELEASE: ${{ steps.versions.outputs.is_prerelease }}
+          IS_LTS: ${{ steps.versions.outputs.is_lts }}
         run: |
-          set -euo pipefail
-          approvers="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/approvals" \
-            --jq '.[] | select(.state == "approved") | select(any(.environments[]; .name == "release")) | .user.login')"
-          if ! grep -qxF "${RELEASE_APPROVER}" <<< "${approvers}"; then
-            echo "::error::This release must be approved by @${RELEASE_APPROVER} through the 'release' environment. Configure it in Settings → Environments → release with ${RELEASE_APPROVER} as the required reviewer."
-            exit 1
-          fi
-          echo "Release approved by @${RELEASE_APPROVER}."
+          {
+            echo "BRANCH=${BRANCH}"
+            echo "RELEASE_VERSION=${RELEASE_VERSION}"
+            echo "NEXT_VERSION=${NEXT_VERSION}"
+            echo "IS_PRERELEASE=${IS_PRERELEASE}"
+            echo "IS_LTS=${IS_LTS}"
+          } >> "$GITHUB_ENV"
 
       - uses: actions/checkout@v7.0.1
+        if: ${{ !inputs.dry_run }}
         with:
-          ref: ${{ needs.prepare.outputs.sha }}
+          ref: ${{ steps.versions.outputs.sha }}
           token: ${{ secrets.RELEASE_TOKEN || github.token }}
           fetch-depth: 0
 
       - name: Configure Git identity
+        if: ${{ !inputs.dry_run }}
         run: |
           git config user.name  "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
 
       - name: Validate required secrets
+        if: ${{ !inputs.dry_run }}
         shell: bash
         env:
           CENTRAL_USERNAME: ${{ secrets.CENTRAL_USERNAME }}
@@ -337,6 +332,7 @@ jobs:
       # Fail before publishing if the release commit or tag could not be pushed.
       # A --dry-run push does not exercise server-side rules, so push for real.
       - name: Verify Git push access
+        if: ${{ !inputs.dry_run }}
         shell: bash
         run: |
           set -euo pipefail
@@ -357,6 +353,7 @@ jobs:
           git tag -d "${PREFLIGHT_TAG}"
 
       - name: Set up JDK with Maven Central credentials and signing
+        if: ${{ !inputs.dry_run }}
         uses: actions/setup-java@v6.3.0
         with:
           distribution: temurin
@@ -369,12 +366,14 @@ jobs:
           gpg-passphrase-env-var: GPG_PASSPHRASE
 
       - name: Set release version (${{ env.RELEASE_VERSION }})
+        if: ${{ !inputs.dry_run }}
         run: >-
           mvn --batch-mode --no-transfer-progress "${VERSIONS_PLUGIN}:set"
           -DnewVersion="${RELEASE_VERSION}" -DgenerateBackupPoms=false
 
-      # Tests already ran on this exact commit in the prepare job.
+      # Tests already ran on this exact commit earlier in this job.
       - name: Deploy to Maven Central
+        if: ${{ !inputs.dry_run }}
         env:
           CENTRAL_USERNAME: ${{ secrets.CENTRAL_USERNAME }}
           CENTRAL_TOKEN: ${{ secrets.CENTRAL_TOKEN }}
@@ -385,7 +384,7 @@ jobs:
           -DfailOnBuildFailure=true deploy
 
       - name: Update documentation and changelog
-        if: ${{ env.IS_PRERELEASE == 'false' }}
+        if: ${{ !inputs.dry_run && env.IS_PRERELEASE == 'false' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -403,13 +402,14 @@ jobs:
           git diff --name-only
 
       - name: Commit release and create tag
+        if: ${{ !inputs.dry_run }}
         run: |
           git add -A -- ':!**/target/**'
           git commit -m "chore(release): prepare release ${RELEASE_VERSION}"
           git tag -a "v${RELEASE_VERSION}" -m "Release ${RELEASE_VERSION}"
 
       - name: Set next development version (${{ env.NEXT_VERSION }})
-        if: ${{ env.IS_PRERELEASE == 'false' }}
+        if: ${{ !inputs.dry_run && env.IS_PRERELEASE == 'false' }}
         run: |
           mvn --batch-mode --no-transfer-progress "${VERSIONS_PLUGIN}:set" \
             -DnewVersion="${NEXT_VERSION}" -DgenerateBackupPoms=false
@@ -418,6 +418,7 @@ jobs:
 
       # Pre-releases push only the tag so the branch keeps its SNAPSHOT version.
       - name: Push commits and tag
+        if: ${{ !inputs.dry_run }}
         shell: bash
         run: |
           set -euo pipefail
@@ -428,7 +429,10 @@ jobs:
           git push --atomic origin "${refs[@]}"
 
       - name: Create GitHub Release
+        if: ${{ !inputs.dry_run }}
         shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN || github.token }}
         run: |
           set -euo pipefail
           args=(--verify-tag --generate-notes --title "v${RELEASE_VERSION}")
