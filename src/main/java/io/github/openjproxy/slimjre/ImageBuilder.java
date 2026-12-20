@@ -45,7 +45,15 @@ final class ImageBuilder {
     record Settings(String destination, String base, String mainClass, List<String> jvmFlags,
                     List<String> args, Map<String, String> environment, String user, boolean offline,
                     boolean buildSlim, boolean buildFull, String slimImage, String fullImage,
-                    List<String> slimTags, List<String> fullTags) {
+                    List<String> slimTags, List<String> fullTags, boolean packageDependencies) {
+        Settings(String destination, String base, String mainClass, List<String> jvmFlags,
+                 List<String> args, Map<String, String> environment, String user, boolean offline,
+                 boolean buildSlim, boolean buildFull, String slimImage, String fullImage,
+                 List<String> slimTags, List<String> fullTags) {
+            this(destination, base, mainClass, jvmFlags, args, environment, user, offline,
+                    buildSlim, buildFull, slimImage, fullImage, slimTags, fullTags, true);
+        }
+
         Settings(String destination, String base, String mainClass, List<String> jvmFlags,
                  List<String> args, Map<String, String> environment, String user, boolean offline) {
             this(destination, base, mainClass, jvmFlags, args, environment, user, offline,
@@ -73,7 +81,8 @@ final class ImageBuilder {
         if (settings.user == null || settings.user.isBlank()) throw new IllegalArgumentException("Container user must not be empty");
         new RuntimeBuilder(runtime, log).validateJdk("build");
         Platform platform = platform(runtime.jdkHome().resolve("bin/java"), System.getProperty("os.name"), System.getProperty("os.arch"));
-        FileEntriesLayer application = applicationLayer(runtime.artifact(), runtime.dependencies());
+        FileEntriesLayer application = applicationLayer(runtime.artifact(),
+                settings.packageDependencies ? runtime.dependencies() : List.of());
         List<RuntimeBuilder.Config> configs = new ArrayList<>();
         for (Variant variant : variants) {
             RuntimeBuilder.Config config = variant.variant.equals("slim") ? runtime : fullConfig(runtime);

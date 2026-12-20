@@ -61,6 +61,10 @@ public abstract class AbstractImageMojo extends AbstractSlimJreMojo {
     @Parameter(property = "slimjre.user", defaultValue = "65532:65532")
     protected String user;
 
+    /** Include analyzed dependency JARs in the application image. */
+    @Parameter(property = "slimjre.packageDependencies", defaultValue = "true")
+    protected boolean packageDependencies = true;
+
     protected void buildImages(ImageBuilder.Target target) throws MojoExecutionException {
         try {
             String destination = toImage;
@@ -69,7 +73,7 @@ public abstract class AbstractImageMojo extends AbstractSlimJreMojo {
             }
             ImageBuilder.Settings settings = new ImageBuilder.Settings(destination, fromImage, mainClass,
                     jvmFlags, args, environment, user, session != null && session.isOffline(),
-                    buildSlim, buildFull, slimImage, fullImage, slimTags, fullTags);
+                    buildSlim, buildFull, slimImage, fullImage, slimTags, fullTags, packageDependencies);
             ImageBuilder.imageNames(settings, target);
             if (fromImage == null || fromImage.isBlank()) {
                 throw new IllegalArgumentException("slimjre.from.image is required; choose a base compatible with the selected JDK");
