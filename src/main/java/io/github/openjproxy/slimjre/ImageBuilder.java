@@ -68,7 +68,7 @@ final class ImageBuilder {
             this(destination, base, mainClass, jvmFlags, args, environment, user, offline, buildSlim,
                     buildFull, slimImage, fullImage, slimTags, fullTags, packageDependencies,
                     "/app/app.jar", "/app", "auto", "755", null, List.of(), List.of(), List.of(), null,
-                    null, null, false);
+                    null, null, true);
         }
 
         Settings(String destination, String base, String mainClass, List<String> jvmFlags,
@@ -89,7 +89,7 @@ final class ImageBuilder {
                     buildFull, slimImage, fullImage, slimTags, fullTags, packageDependencies,
                     applicationJarPath, workingDirectory, launcher, applicationDirectoryPermissions,
                     applicationDirectoryOwnership, files, mounts, externalDependencies,
-                    externalDependenciesDirectory, null, null, false);
+                    externalDependenciesDirectory, null, null, true);
         }
 
         Settings(String destination, String base, String mainClass, List<String> jvmFlags,
@@ -104,7 +104,7 @@ final class ImageBuilder {
                     buildFull, slimImage, fullImage, slimTags, fullTags, packageDependencies,
                     applicationJarPath, workingDirectory, launcher, applicationDirectoryPermissions,
                     applicationDirectoryOwnership, files, mounts, externalDependencies,
-                    externalDependenciesDirectory, projectDependencies, null, false);
+                    externalDependenciesDirectory, projectDependencies, null, true);
         }
     }
 

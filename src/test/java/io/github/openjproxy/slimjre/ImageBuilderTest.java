@@ -322,6 +322,10 @@ class ImageBuilderTest {
         Path jdk = Path.of(System.getProperty("java.home"));
         var files = ImageBuilder.runtimeLayer(jdk, true, true).getEntries();
         Set<String> paths = files.stream().map(entry -> entry.getExtractionPath().toString()).collect(java.util.stream.Collectors.toSet());
+        Set<String> allPaths = ImageBuilder.runtimeLayer(jdk, true, false).getEntries().stream()
+                .map(entry -> entry.getExtractionPath().toString()).collect(java.util.stream.Collectors.toSet());
+        allPaths.removeIf(path -> path.equals("/opt/java/jmods") || path.startsWith("/opt/java/jmods/"));
+        assertEquals(allPaths, paths);
         assertFalse(paths.stream().anyMatch(path -> path.equals("/opt/java/jmods")
                 || path.startsWith("/opt/java/jmods/")));
         assertTrue(paths.contains("/opt/java/bin/javac"));
@@ -714,7 +718,7 @@ class ImageBuilderTest {
             assertTrue(helper);
             if (variant.equals("full")) {
                 assertTrue(compiler);
-                assertTrue(moduleArchive);
+                assertFalse(moduleArchive);
                 assertTrue(nativeLibrary);
             }
         }

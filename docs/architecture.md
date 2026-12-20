@@ -6,8 +6,9 @@ The selected local JDK supplies `jdeps`, `jlink` and `jmods`. The plugin analyze
 application bytecode and runtime dependencies, then produces:
 
 - **Slim:** detected modules plus `additionalModules`, checking `excludedModules`.
-- **Full:** a copy of the selected full JDK, including tools, module archives,
-  native libraries and in-tree runtime paths.
+- **Full:** a copy of the selected full JDK, including tools, runtime modules,
+  native libraries and in-tree runtime paths; module archives are omitted by
+  default and can be retained with `omitJmodsFromFull=false`.
 
 Jib Core layers each enabled runtime and the unchanged application onto the
 selected base. Dependency analysis inputs are independent of dependency JARs

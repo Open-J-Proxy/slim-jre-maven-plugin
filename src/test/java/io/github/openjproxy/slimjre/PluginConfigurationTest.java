@@ -26,6 +26,11 @@ class PluginConfigurationTest {
                     assertTrue(mojo.group().contains("65532:65532"), goal);
                     assertTrue(mojo.group().contains("<packageDependencies implementation=\"boolean\" default-value=\"false\">"
                             + "${slimjre.packageDependencies}</packageDependencies>"), goal);
+                    for (String parameter : java.util.List.of("omitJmodsFromFull", "excludeJmodsFromFull")) {
+                        assertTrue(mojo.group().contains("<" + parameter
+                                + " implementation=\"java.lang.Boolean\">${slimjre." + parameter
+                                + "}</" + parameter + ">"), goal);
+                    }
                     for (String parameter : java.util.List.of("applicationJarPath", "workingDirectory",
                             "launcher", "applicationDirectoryPermissions", "applicationDirectoryOwnership",
                             "externalDependencies", "externalDependenciesDirectory", "files", "mounts")) {
@@ -46,5 +51,24 @@ class PluginConfigurationTest {
                 }
             }
         }
+    }
+
+    @Test void jmodsSettingDefaultsToOmissionAndCanonicalOptionTakesPrecedence() {
+        BuildTarMojo mojo = new BuildTarMojo();
+        assertTrue(mojo.omitJmodsFromFull());
+        for (boolean canonical : new boolean[]{false, true}) {
+            mojo.omitJmodsFromFull = canonical;
+            mojo.excludeJmodsFromFull = null;
+            assertEquals(canonical, mojo.omitJmodsFromFull());
+            for (boolean alias : new boolean[]{false, true}) {
+                mojo.excludeJmodsFromFull = alias;
+                assertEquals(canonical, mojo.omitJmodsFromFull());
+            }
+        }
+        mojo.omitJmodsFromFull = null;
+        mojo.excludeJmodsFromFull = false;
+        assertFalse(mojo.omitJmodsFromFull());
+        mojo.excludeJmodsFromFull = true;
+        assertTrue(mojo.omitJmodsFromFull());
     }
 }

@@ -7,7 +7,9 @@ Build two container images in one Maven invocation:
   native libraries, and runtime paths.
 
 `jlink` creates the slim JRE from the JDK's `jmods` (module files). The full
-variant copies the selected JDK. Jib Core packages each runtime with your
+variant copies the selected JDK without `jmods` by default. Set
+`omitJmodsFromFull=false` to retain them for in-container `jlink` or `jmod`
+work. Jib Core packages each runtime with your
 unchanged application and chosen base image. No Dockerfile is required; both
 variants default to enabled.
 
@@ -25,7 +27,7 @@ flowchart LR
     Jib --> Images["Slim / full images"]
 ```
 
-Slim links detected and configured modules; full includes the entire selected JDK.
+Slim links detected and configured modules; full includes all selected JDK runtime modules and tools.
 Jib Core adds the base image and handles Docker, registry or tar delivery;
 see [Jib's role](docs/jib.md#why-and-when-is-jib-core-used).
 
