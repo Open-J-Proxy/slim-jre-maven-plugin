@@ -13,7 +13,8 @@ Examples do not establish that any release is already published.
   GitHub; the workflow cannot create the approval prompt itself. If rrobetti
   starts releases, allow self-review so they can approve them. Store these
   secrets there (or as repository secrets):
-  `CENTRAL_USERNAME`, `CENTRAL_TOKEN`, `GPG_PRIVATE_KEY` (armored private key),
+  `SONATYPE_USERNAME` (Central user-token username), `SONATYPE_PASSWORD`
+  (Central user-token password), `GPG_PRIVATE_KEY` (armored private key),
   `GPG_PASSPHRASE`.
 - The `release-dry-run` environment must not have protection rules or secrets.
   Dry runs use it instead of the protected `release` environment.

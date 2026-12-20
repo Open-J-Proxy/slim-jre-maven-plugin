@@ -59,8 +59,8 @@
 #
 # REQUIRED GITHUB SECRETS
 # -----------------------
-#   CENTRAL_USERNAME   Sonatype Central user-token username (NOT the account username)
-#   CENTRAL_TOKEN      Sonatype Central user-token password
+#   SONATYPE_USERNAME  Sonatype Central user-token username (NOT the account username)
+#   SONATYPE_PASSWORD  Sonatype Central user-token password
 #   GPG_PRIVATE_KEY    ASCII-armored GPG private key
 #   GPG_PASSPHRASE     Passphrase for the GPG key
 #   RELEASE_TOKEN      Optional PAT with repo scope; used instead of GITHUB_TOKEN
@@ -314,13 +314,13 @@ jobs:
         if: ${{ !inputs.dry_run }}
         shell: bash
         env:
-          CENTRAL_USERNAME: ${{ secrets.CENTRAL_USERNAME }}
-          CENTRAL_TOKEN: ${{ secrets.CENTRAL_TOKEN }}
+          SONATYPE_USERNAME: ${{ secrets.SONATYPE_USERNAME }}
+          SONATYPE_PASSWORD: ${{ secrets.SONATYPE_PASSWORD }}
           GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
           GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
         run: |
           missing=()
-          for name in CENTRAL_USERNAME CENTRAL_TOKEN GPG_PRIVATE_KEY GPG_PASSPHRASE; do
+          for name in SONATYPE_USERNAME SONATYPE_PASSWORD GPG_PRIVATE_KEY GPG_PASSPHRASE; do
             [[ -z "${!name}" ]] && missing+=("${name}")
           done
           if [[ ${#missing[@]} -gt 0 ]]; then
@@ -360,8 +360,8 @@ jobs:
           java-version: '17'
           cache: maven
           server-id: central
-          server-username-env-var: CENTRAL_USERNAME
-          server-password-env-var: CENTRAL_TOKEN
+          server-username-env-var: SONATYPE_USERNAME
+          server-password-env-var: SONATYPE_PASSWORD
           gpg-private-key: ${{ secrets.GPG_PRIVATE_KEY }}
           gpg-passphrase-env-var: GPG_PASSPHRASE
 
@@ -375,8 +375,8 @@ jobs:
       - name: Deploy to Maven Central
         if: ${{ !inputs.dry_run }}
         env:
-          CENTRAL_USERNAME: ${{ secrets.CENTRAL_USERNAME }}
-          CENTRAL_TOKEN: ${{ secrets.CENTRAL_TOKEN }}
+          SONATYPE_USERNAME: ${{ secrets.SONATYPE_USERNAME }}
+          SONATYPE_PASSWORD: ${{ secrets.SONATYPE_PASSWORD }}
           GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
         run: >-
           mvn --batch-mode --no-transfer-progress -Prelease -DskipTests
