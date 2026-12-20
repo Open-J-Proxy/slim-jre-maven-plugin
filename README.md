@@ -27,6 +27,14 @@ flowchart LR
     Jib --> Docker["4. Docker"]
     Jib --> Registry["4. Registry"]
     Jib --> Tar["4. Tar archive"]
+    classDef step1 fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+    classDef step2 fill:#dcfce7,stroke:#16a34a,color:#14532d
+    classDef step3 fill:#fef3c7,stroke:#d97706,color:#78350f
+    classDef step4 fill:#f3e8ff,stroke:#9333ea,color:#581c87
+    class App,Scan step1
+    class Jdk,Modules,Link,Full step2
+    class Runtimes,Jib step3
+    class Docker,Registry,Tar step4
 ```
 
 1. **Analyze:** `jdeps` finds the JDK modules used by the application.
