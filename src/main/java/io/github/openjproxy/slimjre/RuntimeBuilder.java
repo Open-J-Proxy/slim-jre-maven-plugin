@@ -132,7 +132,10 @@ final class RuntimeBuilder {
         }
         List<Path> modules;
         try (Stream<Path> paths = Files.list(jmods)) {
-            modules = paths.filter(path -> path.getFileName().toString().endsWith(".jmod")).sorted().toList();
+            modules = paths.filter(path -> {
+                Path name = path.getFileName();
+                return name != null && name.toString().endsWith(".jmod");
+            }).sorted().toList();
         }
         if (modules.isEmpty()) {
             throw new IOException("JDK jmods directory contains no module files: " + jmods
