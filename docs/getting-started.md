@@ -11,8 +11,9 @@ Use a released version from Maven Central (`0.1.0` shown).
 
 ## How do I build both container images?
 
-The Alpine example requires a musl JDK and all necessary native libraries in
-the base, not a glibc JDK. Start Docker and add this to the application's POM:
+Choose a Linux base compatible with the selected JDK's architecture, libc and
+native dependencies. For Alpine or another musl base, use a matching musl JDK.
+Replace the example base reference with the one you selected, then start Docker:
 
 ```xml
 <build>
@@ -22,7 +23,7 @@ the base, not a glibc JDK. Start Docker and add this to the application's POM:
       <artifactId>slim-jre-maven-plugin</artifactId>
       <version>0.1.0</version>
       <configuration>
-        <fromImage>alpine:3.21</fromImage>
+        <fromImage>your-compatible-linux-base:tag</fromImage>
       </configuration>
     </plugin>
   </plugins>
@@ -33,10 +34,10 @@ the base, not a glibc JDK. Start Docker and add this to the application's POM:
 mvn package slim-jre:dockerBuild
 ```
 
-Both images are built by default: a custom slim JRE and a full JRE linked from
-the selected JDK's entire module set. Application JARs remain unchanged.
-See [naming and variants](docker.md#choose-names-tags-and-variants), then
-[run both images](docker.md#one-invocation-two-images).
+Both images are built by default: a custom slim JRE and a full copy of the
+selected JDK. Application JARs remain unchanged. See
+[naming and variants](docker.md#names-variants-and-aliases), then
+[build locally or publish](docker.md#build-locally-or-publish).
 
 ## How do I make image generation part of packaging?
 

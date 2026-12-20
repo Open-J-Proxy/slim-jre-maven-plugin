@@ -1,186 +1,161 @@
-# Docker and container images
+# Container images
 
-## One invocation, two images
+## Build locally or publish
 
-[Configure the plugin](getting-started.md), package an executable JAR (or set
-`mainClass`), choose a [compatible base/JDK](#runtime-and-platform-compatibility)
-and start Docker:
+Package the application, select a compatible Linux base image, and build
+locally for testing:
 
 ```sh
 mvn package slim-jre:dockerBuild
-docker run --rm my-app:1.0-slim
-docker run --rm my-app:1.0-full
+docker run --rm example/service:1.0-slim --help
+docker run --rm example/service:1.0-full --help
 ```
 
-For artifact ID `my-app`, version `1.0`, both images include the application
-entrypoint. No separate runtime generation is needed. Test both with real settings.
+`dockerBuild` loads the images into the local Docker daemon and never publishes
+them. `buildTar` writes image archives that can be inspected or loaded later.
+Only `build` pushes to a registry; use it after testing.
 
-## Choose names, tags and variants
+## Names, variants, and aliases
 
-Both variants default to enabled. `slimImage`/`fullImage` override exact names
-without adding a suffix; `slimTags`/`fullTags` add bare tags in that variant's
-repository, pointing to the same image.
-
-This example requires an Alpine-compatible musl JDK and native dependencies:
+Both variants are enabled by default. `toImage` is a template whose tag receives
+`-slim` and `-full`. `slimImage` and `fullImage` override the exact primary
+reference; `slimTags` and `fullTags` add aliases in that same repository.
+Aliases point at the same image and do not create another runtime.
 
 ```xml
 <configuration>
-  <fromImage>alpine:3.21</fromImage>
+  <fromImage>registry.example/team/compatible-base:tag</fromImage>
+  <toImage>registry.example/team/service:1.0</toImage>
   <buildSlim>true</buildSlim>
-  <buildFull>false</buildFull>
-  <slimImage>registry.example.com/team/app:1.0</slimImage>
-  <slimTags><tag>1.0-slim</tag><tag>latest</tag></slimTags>
+  <buildFull>true</buildFull>
+  <slimTags><tag>stable</tag></slimTags>
 </configuration>
 ```
 
-At least one variant must be enabled. `-Dslimjre.buildFull=false` skips full;
-disabled outputs are left untouched. These settings apply to all container goals.
+Names must be tagged references; digest-only destinations, invalid tags, and
+overlapping aliases are rejected before outputs are written. Local builds
+default to `${project.artifactId}:${project.version}`. Registry builds require
+`toImage` or an explicit name for every enabled variant. At least one variant
+must be enabled. Disabled variants are left untouched.
 
-## Registry and archive targets
+## Application launch and dependencies
 
-```sh
-mvn package slim-jre:build \
-  -Dslimjre.to.image=registry.example.com/team/my-app:1.0
-mvn package slim-jre:buildTar
-docker load --input target/slim-jre-images/slim.tar
-docker load --input target/slim-jre-images/full.tar
-```
+The application JAR defaults to `/app/app.jar`, and the working directory to
+`/app`. The `auto` launcher uses `java -jar` for Spring Boot executable
+archives, and a classpath launcher for other JARs. Set `launcher` to `jar` for
+an executable JAR with a manifest `Main-Class`, or `classpath` for a thin JAR.
+`mainClass` overrides manifest discovery in classpath mode. A custom JAR path
+is used consistently by the launcher.
 
-The registry example publishes `registry.example.com/team/my-app:1.0-slim` and
-`:1.0-full`. Suffixes modify the tag, not the repository or JAR; registry ports
-are preserved. Registry builds require `toImage` or exact names for every
-enabled variant. Digest-only destinations are invalid.
-
-Tar builds write one archive per enabled variant, including aliases.
-Registry/tar goals need no Docker daemon, but base pulls still require network
-access. Publication is not atomic; check registry state after partial failure.
-
-Authenticate using external Docker configuration/credential helpers, for base
-pulls and pushes. Do not put passwords in the POM. Maven `settings.xml` server
-credentials and `jib.*` credential properties are not used.
-
-## How do I configure application startup?
-
-Ordinary JARs use manifest `Main-Class` or an explicit class, launching with
-`/app/app.jar` and `/app/libs/*` on the classpath. Boot archives retain their
-manifest launcher and run with `java -jar`; do not override `mainClass` for Boot.
+JVM options and application arguments are separate lists. Each list item is
+one argument; values are never shell-split. Container environment variables
+are baked into the image; `docker run -e NAME=value` overrides them at runtime.
 
 ```xml
 <configuration>
-  <mainClass>com.example.Main</mainClass>
+  <applicationJarPath>/opt/service/service.jar</applicationJarPath>
+  <workingDirectory>/opt/service</workingDirectory>
+  <launcher>jar</launcher>
   <jvmFlags><jvmFlag>-Xmx512m</jvmFlag></jvmFlags>
-  <args><arg>--server.port=8080</arg></args>
+  <args><arg>--config</arg><arg>/etc/service/settings.yml</arg></args>
   <environment><APP_PROFILE>production</APP_PROFILE></environment>
 </configuration>
 ```
 
-Flags and arguments are separate array entries, not shell commands. Never embed
-credentials in these settings.
+Dependency analysis and image packaging are independent. Project runtime
+dependencies and `additionalDependenciesDirectory` are analyzed; project
+dependencies are not copied into images by default. Enable
+`packageDependencies` only when those Maven dependencies are external to the
+application JAR. Alternatively, configure `externalDependencies` or
+`externalDependenciesDirectory` to package selected external JARs without
+changing the analysis inputs. Packaged JARs are placed beside the application
+JAR under `libs/` and are available to classpath launchers. `java -jar` uses the
+JAR's manifest/classloader and does not add `libs/` to its classpath.
 
-### How do I include externally loaded dependency JARs?
+For a self-contained executable JAR, leave `packageDependencies` disabled and
+use `launcher=jar`; this avoids copying bundled dependencies a second time.
+Native libraries, configuration files, and non-JAR resources should be added
+with `files`, not treated as dependencies.
 
-Include external JARs in analysis/packaging and configure their container location:
+## Additional files and runtime mounts
 
-```xml
-<configuration>
-  <additionalDependenciesDirectory>${project.basedir}/ojp-libs</additionalDependenciesDirectory>
-  <jvmFlags><jvmFlag>-Dojp.libs.path=/app/libs</jvmFlag></jvmFlags>
-</configuration>
-```
-
-Only JARs are included, not native libraries or configuration files. Contents
-are unchanged; container filenames are collision-resistant, so do not depend
-on original basenames.
-
-## OJP with a mounted driver directory
-
-Use this configuration after OJP packaging. Alpine 3.21 is a musl suggestion,
-**not a tested compatibility claim**: select a musl JDK with `jdeps`, `jlink`
-and `jmods`, and supply all native dependencies in the base. The plugin does
-not execute OJP's Dockerfile or install OS packages. Its referenced
-`eclipse-temurin:25-jdk-alpine` build JDK was reported to lack `jmods`; verify
-your chosen distribution and never substitute glibc `jmods`.
-
-Provide actual drivers in `ojp-libs`, readable by UID 65532. Do not set a
-conflicting `-Dojp.libs.path`, which overrides `OJP_LIBS_PATH`.
+Each configured file is copied to its exact destination. A directory is copied
+to the destination directory with its names and nested structure preserved.
+Permissions are octal modes; ownership is a user or `user:group` value.
 
 ```xml
 <configuration>
-  <fromImage>alpine:3.21</fromImage>
-  <toImage>rrobetti/ojp:1.0.0</toImage>
-  <buildSlim>true</buildSlim>
-  <buildFull>true</buildFull>
-  <slimImage>rrobetti/ojp:1.0.0</slimImage>
-  <slimTags><tag>1.0.0-slim</tag></slimTags>
-  <fullImage>rrobetti/ojp:1.0.0-full</fullImage>
-  <additionalDependenciesDirectory>${project.basedir}/ojp-libs</additionalDependenciesDirectory>
-  <jvmFlags>
-    <jvmFlag>-Dojp.server.log.file=/tmp/ojp-logs/ojp-server.log</jvmFlag>
-    <jvmFlag>-Dojp.server.log.fileNamePattern=/tmp/ojp-logs/ojp-server.%d{yyyy-MM-dd}.log</jvmFlag>
-    <jvmFlag>-Duser.home=/tmp</jvmFlag>
-  </jvmFlags>
-  <environment>
-    <OJP_LIBS_PATH>/opt/ojp/ojp-libs</OJP_LIBS_PATH>
-    <JDK_JAVA_OPTIONS>-XX:+UseG1GC -Duser.timezone=UTC</JDK_JAVA_OPTIONS>
-  </environment>
+  <files>
+    <file>
+      <source>${project.basedir}/container-config</source>
+      <destination>/etc/service</destination>
+      <filePermissions>640</filePermissions>
+      <directoryPermissions>750</directoryPermissions>
+      <ownership>10001:10001</ownership>
+    </file>
+  </files>
+  <mounts>
+    <mount>/var/lib/service</mount>
+  </mounts>
+  <user>10001:10001</user>
 </configuration>
 ```
 
-`mvn package slim-jre:dockerBuild` creates three references without manual tagging:
-
-- `rrobetti/ojp:1.0.0`: slim.
-- `rrobetti/ojp:1.0.0-slim`: the same slim image ID.
-- `rrobetti/ojp:1.0.0-full`: full.
-
-`build` publishes all three; `buildTar` includes both slim tags in `slim.tar`
-and full's tag in `full.tar`. Use `buildSlim`/`buildFull` to skip a variant.
+`mounts` create empty image directories intended for runtime mounts. A bind
+mount replaces the directory's image contents and does not add host files to
+the image classpath:
 
 ```sh
-docker run --rm --name benchmark-ojp --network host \
-  -e OJP_SERVER_SLOWQUERYSEGREGATION_ENABLED=true \
-  -e JAVA_TOOL_OPTIONS=-Dojp.server.logLevel=ERROR \
-  -v "$(pwd)/ojp-libs:/opt/ojp/ojp-libs" \
-  rrobetti/ojp:1.0.0
+docker run --rm -v "$(pwd)/service-data:/var/lib/service" \
+  example/service:1.0-slim
 ```
 
-Run beside `ojp-libs`; add `:ro` if drivers need no writes. Omit
-`JAVA_TOOL_OPTIONS` for default INFO logging; ERROR preserves baked-in log paths.
-Drivers are analyzed/packaged under `/app/libs`, but this OJP loader uses the mount.
+Image paths must be normalized absolute Unix paths. Symlink sources, unsafe
+paths, duplicate destinations, paths under `/opt/java`, and file/mount
+collisions are rejected. A mount cannot cover the application JAR or packaged
+dependency directory. Writable application directories can be configured with
+`applicationDirectoryPermissions` and `applicationDirectoryOwnership`; set
+these alongside `user` so the non-root process can write there.
 
-Logs and `jdbc:h2:~/test` data under `/tmp` are ephemeral. For persistence,
-mount writable storage and adjust log paths and `user.home` or the H2 URL.
-No root user or world-writable application directory is needed.
-This does not reproduce the entire OJP Dockerfile: test database access and
-enabled integrations in both images.
+## Runtime variants and platform requirements
 
-## Runtime and platform compatibility
+The slim variant is linked with `jlink` from the selected JDK's `jmods`.
+The full variant copies the selected full JDK, retaining its command-line
+tools, all modules, native libraries, and in-tree runtime paths. Internal
+symlinks are materialized at their image paths so they work without referring
+to host paths. Distro links to optional external documentation or a missing
+`src.zip` are omitted; external file links are copied as files, while other
+external links fail safely.
 
-- `fromImage` is required, with no default. Prefer digest pinning.
-- Container builds require Linux and a matching Linux JDK/CPU architecture.
-  Platform/tool/`jmods` errors identify the missing or incompatible component;
-  select a suitable full JDK via `jdkHome` or a Maven toolchain.
-- The plugin **warns that base libc/native-library compatibility is unverified**.
-  It does not inspect the base or automatically detect musl. Changing the base
-  does not cross-compile the runtime.
-- Alpine 3.21 requires a musl JDK containing `jdeps`, `jlink` and `jmods`.
-  Bare Alpine may lack native dependencies; prepare a base when needed.
-- Earlier Linux amd64 native-library startup probes used Temurin 17/21 with
-  `gcr.io/distroless/java-base-debian12:nonroot`. These were not comprehensive
-  OJP tests; other JDK builds or native dependencies may still prevent startup.
+Container builds require a Linux JDK and a `fromImage` with a matching CPU
+architecture and compatible libc/native libraries. The selected JDK must
+contain `java`, `jdeps`, `jlink`, and `jmods`; the JDK and `jmods` must come
+from the same distribution, version, architecture, and libc family. A JDK
+without `jmods` fails with an actionable error. The plugin does not cross
+compile, mix JDKs, install OS packages, or silently change the base image.
+Use a musl-built JDK for musl bases such as Alpine; use a glibc-built JDK for
+glibc bases. The plugin validates the local JDK architecture and asks Jib to
+build for that platform; the base image must provide that platform as well.
 
-A starting point for a prepared musl base is:
+The base image supplies OS libraries, not Java; a Java-bearing base may retain
+its own Java files. libc compatibility and application native dependencies
+cannot be proven from image metadata alone. Even matching glibc families can
+have incompatible symbol-version requirements on an older base. Run both
+variants against the real base and test TLS, native code, storage, and
+application integrations.
+Pin production base references by digest when reproducibility is required.
 
-```dockerfile
-FROM alpine:3.21
-RUN apk add --no-cache zlib libstdc++ ca-certificates
-```
+## Migration from the previous configuration
 
-Build it with normal image tooling and select its name via `fromImage`.
-These packages are not exhaustive: fonts/AWT and application native libraries
-may need more. The plugin cannot run `apk add`.
-
-The base supplies OS resources, not the runtime; a Java-bearing base retains
-its extra Java layers. Both linked JREs use `/opt/java`, with default user
-`65532:65532`. Full output defaults to `target/slim-jre-full` and separate
-`-full` reports. Neither variant supplies missing third-party JARs.
-Test startup, TLS, database access and integrations in both final images.
+- `additionalDependenciesDirectory` remains an analysis input. To copy JARs
+  from a directory, use `externalDependenciesDirectory`.
+- `packageDependencies` now defaults to `false`; enable it for thin JARs that
+  need Maven runtime dependencies in the image. Self-contained JARs need no
+  compatibility switch.
+- The default application path and working directory remain `/app/app.jar`
+  and `/app`. Choose `launcher=jar` for executable non-Boot JARs; `auto`
+  continues to recognize Boot executable archives.
+- The `full` image is now a full JDK rather than a `jlink`-generated runtime.
+  It adds JDK tools, JDK module archives, and the rest of the selected JDK.
+- `dockerBuild` remains the local test target; it does not push. Use `build`
+  only when registry publication is intended.

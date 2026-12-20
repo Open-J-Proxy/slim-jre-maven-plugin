@@ -43,7 +43,7 @@ Package first, after any repackaging. For example:
 | `reportFile` | `${project.build.directory}/slim-jre-report.txt` | Text report location. |
 | `jsonReportFile` | `${project.build.directory}/slim-jre-report.json` | JSON report location. |
 | `additionalModules` | empty | JDK modules to add. |
-| `excludedModules` | empty | Modules that must not occur in the slim runtime. The full runtime includes all available modules. |
+| `excludedModules` | empty | Modules that must not occur in the slim runtime. The full JDK variant is not trimmed. |
 | `additionalDependenciesDirectory` | unset | Directory of additional dependency JARs. |
 | `failOnMissingDependencies` | `false` | Opt in to failing on unresolved dependencies rather than ignoring them. |
 | `timeoutSeconds` | `120` | Timeout per external process, in seconds. |
@@ -76,7 +76,7 @@ Default analysis uses `--ignore-missing-deps`, reports diagnostics and bypasses
 cache reuse so warnings repeat. It cannot ensure completeness; enable strict
 checking with `-Dslimjre.failOnMissingDependencies=true`.
 
-## Container parameters
+## Container image parameters
 
 The following apply to `build`, `dockerBuild`, and `buildTar`:
 
@@ -84,25 +84,38 @@ The following apply to `build`, `dockerBuild`, and `buildTar`:
 | --- | --- | --- |
 | `toImage` | `slimjre.to.image` | Naming template; defaults to `${project.artifactId}:${project.version}` for Docker/tar. Derived tags receive `-slim`/`-full`. Registry builds require this or explicit names for every enabled variant. |
 | `buildSlim` | `slimjre.buildSlim` | `true`; generate the slim runtime and image. |
-| `buildFull` | `slimjre.buildFull` | `true`; generate the full runtime and image. |
+| `buildFull` | `slimjre.buildFull` | `true`; package the selected full JDK as an image. |
 | `slimImage` | `slimjre.slim.image` | Optional exact slim image reference, overriding the derived name; no suffix is added. |
 | `fullImage` | `slimjre.full.image` | Optional exact full image reference, overriding the derived name; no suffix is added. |
 | `slimTags` | POM list | Additional bare tags for the slim image's repository, e.g. `1.0.0-slim`. Same image, not another runtime build. |
 | `fullTags` | POM list | Additional bare tags for the full image's repository. |
 | `fromImage` | `slimjre.from.image` | Required; no default. Choose a Linux base compatible with the selected JDK and its native dependencies. Used for both images. |
-| `mainClass` | `slimjre.mainClass` | Manifest `Main-Class`; set explicitly if the application has no executable manifest. |
+| `applicationJarPath` | `slimjre.applicationJarPath` | `/app/app.jar`; normalized absolute Unix path for the application JAR. |
+| `workingDirectory` | `slimjre.workingDirectory` | `/app`; normalized absolute Unix path. |
+| `launcher` | `slimjre.launcher` | `auto`; `auto`, `jar`, or `classpath`. `auto` selects `jar` for Spring Boot archives and classpath otherwise. |
+| `mainClass` | `slimjre.mainClass` | Manifest `Main-Class` by default; required for classpath launch if the manifest has none. |
 | `jvmFlags` | POM list | JVM arguments for the container launcher. |
 | `args` | POM list | Application arguments in the container. |
 | `environment` | POM map | Container environment; do not embed secrets. |
-| `user` | `slimjre.user` | `65532:65532`; non-root user and group. |
-| `packageDependencies` | `slimjre.packageDependencies` | `true`; copy analyzed dependency JARs into the image. Set to `false` for self-contained artifacts whose dependencies are already bundled. Analysis still includes the dependencies. |
+| `user` | `slimjre.user` | `65532:65532`; container user and optional group. |
+| `applicationDirectoryPermissions` | `slimjre.applicationDirectoryPermissions` | `755`; mode on the directory containing the application JAR. |
+| `applicationDirectoryOwnership` | `slimjre.applicationDirectoryOwnership` | Defaults to `user`; owner of the application directory, JAR, and packaged dependencies. |
+| `packageDependencies` | `slimjre.packageDependencies` | `false`; copy Maven runtime dependencies into the image. Analysis still includes them. |
+| `externalDependencies` | POM list | JAR files to package independently of dependency analysis. |
+| `externalDependenciesDirectory` | `slimjre.externalDependenciesDirectory` | Directory of JAR files to package independently of analysis. |
+| `files` | POM list | Files or directory trees to copy. Each entry has `source`, `destination`, `filePermissions`, `directoryPermissions`, and optional `ownership`. |
+| `mounts` | POM list | Empty absolute container directories prepared as runtime mount targets. Host contents are not copied into the image. |
 
-`args`/`environment` configure containers;
-`applicationArguments`/`applicationEnvironment` configure opt-in local validation.
-Assembly does not otherwise execute the application. See [container usage](docker.md).
-When dependency packaging is disabled, any external JARs required at runtime
-must be supplied separately; this also applies to JARs from
-`additionalDependenciesDirectory`.
+`additionalDependenciesDirectory` is an analysis input only;
+`externalDependenciesDirectory` is an image-packaging input only.
+`packageDependencies=true` copies Maven dependencies, but does not copy files
+from either extra directory. An executable self-contained JAR should keep
+dependency packaging disabled to avoid duplicate JARs.
+
+`jvmFlags` and `args` are separate argument arrays, preserving each item's
+boundaries without shell parsing. Runtime environment overrides (for example
+`docker run -e NAME=value`) replace image defaults. Assembly does not otherwise
+execute the application. See [container usage](docker.md).
 
 ### What are the naming and variant constraints?
 
@@ -111,4 +124,5 @@ must be supplied separately; this also applies to JARs from
 - Digest destinations, invalid tags and overlapping slim/full destinations or aliases are rejected.
 - Tar filenames remain `slim.tar`/`full.tar`, each containing all that variant's tags.
 
+See [migration guidance and path rules](docker.md#migration-from-the-previous-configuration).
 Inspect reports and [test the application](troubleshooting.md#runtime-builds-but-the-application-fails).

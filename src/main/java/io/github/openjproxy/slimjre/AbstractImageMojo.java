@@ -3,6 +3,7 @@ package io.github.openjproxy.slimjre;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.io.File;
 import org.apache.maven.plugin.MojoExecutionException;
 import org.apache.maven.plugins.annotations.Parameter;
 
@@ -62,8 +63,44 @@ public abstract class AbstractImageMojo extends AbstractSlimJreMojo {
     protected String user;
 
     /** Include analyzed dependency JARs in the application image. */
-    @Parameter(property = "slimjre.packageDependencies", defaultValue = "true")
-    protected boolean packageDependencies = true;
+    @Parameter(property = "slimjre.packageDependencies", defaultValue = "false")
+    protected boolean packageDependencies;
+
+    /** External JARs copied to the classpath independently of dependency analysis. */
+    @Parameter
+    protected List<File> externalDependencies = new ArrayList<>();
+
+    /** Directory of external JARs copied to the classpath. */
+    @Parameter(property = "slimjre.externalDependenciesDirectory")
+    protected File externalDependenciesDirectory;
+
+    /** Application archive path in the image. */
+    @Parameter(property = "slimjre.applicationJarPath", defaultValue = "/app/app.jar")
+    protected String applicationJarPath = "/app/app.jar";
+
+    /** Container working directory. */
+    @Parameter(property = "slimjre.workingDirectory", defaultValue = "/app")
+    protected String workingDirectory = "/app";
+
+    /** Application launch mode: auto, jar, or classpath. */
+    @Parameter(property = "slimjre.launcher", defaultValue = "auto")
+    protected String launcher = "auto";
+
+    /** Permissions on the application archive's containing directory. */
+    @Parameter(property = "slimjre.applicationDirectoryPermissions", defaultValue = "755")
+    protected String applicationDirectoryPermissions = "755";
+
+    /** Owner of the application archive's containing directory and files. */
+    @Parameter(property = "slimjre.applicationDirectoryOwnership")
+    protected String applicationDirectoryOwnership;
+
+    /** Additional files or directory trees to copy into the image. */
+    @Parameter
+    protected List<ImageFile> files = new ArrayList<>();
+
+    /** Empty directories intended as runtime mount targets. */
+    @Parameter
+    protected List<String> mounts = new ArrayList<>();
 
     protected void buildImages(ImageBuilder.Target target) throws MojoExecutionException {
         try {
@@ -73,7 +110,11 @@ public abstract class AbstractImageMojo extends AbstractSlimJreMojo {
             }
             ImageBuilder.Settings settings = new ImageBuilder.Settings(destination, fromImage, mainClass,
                     jvmFlags, args, environment, user, session != null && session.isOffline(),
-                    buildSlim, buildFull, slimImage, fullImage, slimTags, fullTags, packageDependencies);
+                    buildSlim, buildFull, slimImage, fullImage, slimTags, fullTags, packageDependencies,
+                    applicationJarPath, workingDirectory, launcher, applicationDirectoryPermissions,
+                    applicationDirectoryOwnership, files, mounts, externalDependencies,
+                    externalDependenciesDirectory == null ? null : externalDependenciesDirectory.toPath(),
+                    projectDependencies());
             ImageBuilder.imageNames(settings, target);
             if (fromImage == null || fromImage.isBlank()) {
                 throw new IllegalArgumentException("slimjre.from.image is required; choose a base compatible with the selected JDK");
@@ -85,5 +126,14 @@ public abstract class AbstractImageMojo extends AbstractSlimJreMojo {
         } catch (Exception e) {
             throw new MojoExecutionException("Slim JRE images: " + e.getMessage(), e);
         }
+    }
+
+    private List<File> projectDependencies() {
+        List<File> dependencies = new ArrayList<>();
+        for (var artifact : project.getArtifacts()) {
+            File file = artifact.getFile();
+            if (file != null && file.isFile() && file.getName().endsWith(".jar")) dependencies.add(file);
+        }
+        return dependencies;
     }
 }

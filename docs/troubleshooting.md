@@ -30,11 +30,12 @@ or inspect its contents before moving/removing it yourself.
 
 ## Runtime builds but the application fails
 
-Static analysis can miss reflection, service loading, JDBC drivers, native code
+Static analysis can miss reflection, service loading, native code
 and configuration-selected paths. Inspect the stack trace and
 `target/slim-jre-report.txt`/`.json`, add
 [required modules](configuration.md#how-do-i-add-a-module-that-analysis-misses)
-and regenerate. Full includes all selected JDK modules, not missing third-party JARs.
+and regenerate. The full image includes the selected JDK, not missing
+third-party JARs.
 
 Test startup, TLS, database connections, locales and service providers with
 production-like settings and native libraries. Check certificates/time zones too.
@@ -54,11 +55,8 @@ or automatically detect musl.
   use a supported host architecture.
 - Missing native library/libc-version errors: fix the base/JDK combination,
   not the module list.
-- `libz.so.1` missing: supply native zlib. The old
-  `gcr.io/distroless/cc-debian12:nonroot` base lacks it; there is now no default base.
-  Earlier Linux amd64 native-library startup probes used Temurin 17/21 with
-  `gcr.io/distroless/java-base-debian12:nonroot`; these were not comprehensive
-  OJP tests or assurance for other JDK builds/applications.
+- A native library is missing: supply it in a compatible base image or choose a
+  base that already includes it. The plugin does not install OS packages.
 - Alpine: use a musl JDK with tools/`jmods` and required native dependencies,
   not glibc modules.
 

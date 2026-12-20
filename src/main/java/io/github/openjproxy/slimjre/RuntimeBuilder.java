@@ -117,9 +117,24 @@ final class RuntimeBuilder {
     }
 
     void validateJdk(String goal) throws IOException {
-        if (!Files.isDirectory(jdk.resolve("jmods"))) {
+        Path jmods = jdk.resolve("jmods");
+        if (Files.isSymbolicLink(jmods) || !Files.isDirectory(jmods)) {
             throw new IOException("JDK jmods directory not found: " + jdk
                     + "; install a full JDK 17+ with jmods and select it using slimjre.jdkHome or a Maven JDK toolchain");
+        }
+        List<Path> modules;
+        try (Stream<Path> paths = Files.list(jmods)) {
+            modules = paths.filter(path -> path.getFileName().toString().endsWith(".jmod")).sorted().toList();
+        }
+        if (modules.isEmpty()) {
+            throw new IOException("JDK jmods directory contains no module files: " + jmods
+                    + "; install a full JDK 17+ with jmods from the selected JDK distribution");
+        }
+        for (Path module : modules) {
+            if (Files.isSymbolicLink(module) || !module.toRealPath().startsWith(jdk)) {
+                throw new IOException("JDK module file must belong to the selected JDK: " + module
+                        + "; do not mix jmods from another version, architecture, or libc build");
+            }
         }
         tool("java");
         tool("jdeps");
@@ -485,6 +500,10 @@ final class RuntimeBuilder {
         if (!Files.isRegularFile(tool) || !Files.isExecutable(tool)) {
             throw new IOException("JDK tool missing or not executable: " + tool
                     + "; install a full JDK 17+ and select it using slimjre.jdkHome or a Maven JDK toolchain; check executable permissions");
+        }
+        if (!tool.toRealPath().startsWith(jdk)) {
+            throw new IOException("JDK tool must belong to the selected JDK: " + tool
+                    + "; do not mix executables from another JDK or platform build");
         }
         return tool;
     }

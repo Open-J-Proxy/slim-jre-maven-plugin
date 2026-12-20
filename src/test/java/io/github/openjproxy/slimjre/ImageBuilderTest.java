@@ -242,15 +242,15 @@ class ImageBuilderTest {
                 c.applicationArguments(), c.applicationEnvironment());
         for (var target : ImageBuilder.Target.values()) {
             for (var selected : List.of(
-                    settings(null, true, false, "ojp:slim", "invalid disabled name",
+                    settings(null, true, false, "test-image:slim", "invalid disabled name",
                             List.of(), List.of("invalid disabled tag")),
-                    settings(null, false, true, "invalid disabled name", "ojp:full",
+                    settings(null, false, true, "invalid disabled name", "test-image:full",
                             List.of("invalid disabled tag"), List.of()),
-                    settings("ojp", true, true, null, null, List.of(), List.of()))) {
+                    settings("test-image", true, true, null, null, List.of(), List.of()))) {
                 var error = assertThrows(IOException.class, () -> new ImageBuilder(missingJmods,
                         selected, new SystemStreamLog()).build(target));
                 assertTrue(error.getMessage().startsWith("JDK jmods directory not found: " + jdk),
-                        "JDK validation must fail before fullConfig's jmods enumeration");
+                        "JDK validation must report missing jmods before image generation");
                 assertTrue(error.getMessage().contains("slimjre.jdkHome"));
                 assertEquals("keep full", Files.readString(full.resolve("important.txt")));
                 assertEquals("keep full report", Files.readString(root.resolve("report-full.txt")));
@@ -310,19 +310,14 @@ class ImageBuilderTest {
         assertEquals("arm64", ImageBuilder.platform(fake, "Linux", "aarch64").getArchitecture());
     }
 
-    @Test void allJmodsAreIncludedOnlyInFullRuntimeWithSeparateOutputsAndReports() throws Exception {
-        var slim = config(List.of("java.desktop"));
-        var full = ImageBuilder.fullConfig(slim);
-        assertEquals(root.resolve("runtime-full"), full.output());
-        assertEquals(root.resolve("report-full.txt"), full.report());
-        assertEquals(root.resolve("report-full.json"), full.jsonReport());
-        assertTrue(full.exclude().isEmpty());
-        assertTrue(full.add().containsAll(List.of("java.sql", "java.desktop", "jdk.jlink", "jdk.crypto.ec")));
-        assertEquals(slim.jdkHome(), full.jdkHome());
-        assertEquals(slim.ignoreMissing(), full.ignoreMissing());
-        try (var paths = Files.list(full.jdkHome().resolve("jmods"))) {
-            assertEquals(paths.filter(p -> p.toString().endsWith(".jmod")).count(), full.add().size());
-        }
+    @Test void fullJdkLayerRetainsToolsModulesAndNativeLibraries() throws Exception {
+        var files = ImageBuilder.runtimeLayer(Path.of(System.getProperty("java.home")), true).getEntries();
+        Set<String> paths = files.stream().map(entry -> entry.getExtractionPath().toString()).collect(java.util.stream.Collectors.toSet());
+        assertTrue(paths.contains("/opt/java/bin/javac"));
+        assertTrue(paths.contains("/opt/java/bin/jlink"));
+        assertTrue(paths.contains("/opt/java/jmods/java.base.jmod"));
+        assertTrue(paths.contains("/opt/java/lib/server/libjvm.so"));
+        assertTrue(paths.contains("/opt/java/bin/java"));
     }
 
     @Test void dependencyNamesAreStableAndDoNotCollideOrModifyOriginalJar() throws Exception {
@@ -333,11 +328,58 @@ class ImageBuilderTest {
         byte[] original = Files.readAllBytes(artifact);
         var first = ImageBuilder.applicationLayer(artifact, List.of(a.toFile(), b.toFile(), a.toFile(), artifact.toFile()));
         var second = ImageBuilder.applicationLayer(artifact, List.of(b.toFile(), a.toFile()));
-        assertEquals(3, first.getEntries().size());
+        assertEquals(2, first.getEntries().stream().filter(e -> e.getExtractionPath().toString().startsWith("/app/libs/")).count());
         assertEquals(first.getEntries(), second.getEntries());
-        assertEquals(3, first.getEntries().stream().map(FileEntry::getExtractionPath).distinct().count());
-        assertTrue(first.getEntries().get(1).getExtractionPath().toString().startsWith("/app/libs/"));
+        assertEquals(first.getEntries().size(), first.getEntries().stream().map(FileEntry::getExtractionPath).distinct().count());
+        FileEntry appDirectory = first.getEntries().stream()
+                .filter(entry -> entry.getExtractionPath().toString().equals("/app")).findFirst().orElseThrow();
+        assertEquals("755", appDirectory.getPermissions().toOctalString());
+        assertEquals("65532:65532", appDirectory.getOwnership());
         assertArrayEquals(original, Files.readAllBytes(artifact));
+    }
+
+    @Test void jarLauncherPathsFilesOwnershipPermissionsAndMountTargetsAreComposable() throws Exception {
+        Path configDirectory = Files.createDirectories(root.resolve("config-tree/nested"));
+        Path configFile = configDirectory.resolve("settings.yml");
+        Files.writeString(configFile, "value");
+        ImageFile file = new ImageFile();
+        file.setSource(root.resolve("config-tree").toFile());
+        file.setDestination("/etc/service");
+        file.setFilePermissions("640");
+        file.setDirectoryPermissions("750");
+        file.setOwnership("1234:2345");
+        var layer = ImageBuilder.applicationLayer(artifact, List.of(), "/opt/service/service.jar",
+                "/opt/service/libs", "/opt/service", "775", "1234:2345", List.of(file),
+                List.of("/var/lib/service"));
+        Map<String, FileEntry> entries = new HashMap<>();
+        for (FileEntry entry : layer.getEntries()) entries.put(entry.getExtractionPath().toString(), entry);
+        assertTrue(entries.containsKey("/var/lib/service"));
+        assertFalse(entries.containsKey("/var/lib/service/settings.yml"));
+        assertEquals("640", entries.get("/etc/service/nested/settings.yml").getPermissions().toOctalString());
+        assertEquals("1234:2345", entries.get("/etc/service/nested/settings.yml").getOwnership());
+        assertEquals("775", entries.get("/opt/service").getPermissions().toOctalString());
+        assertEquals("1234:2345", entries.get("/opt/service/service.jar").getOwnership());
+        assertEquals(List.of("/opt/java/bin/java", "-Xmx256m", "-jar", "/opt/service/service.jar"),
+                ImageBuilder.entrypoint(artifact, null, List.of("-Xmx256m"), "/opt/service/service.jar",
+                        "jar", "/opt/service/libs"));
+        assertThrows(IllegalArgumentException.class, () -> ImageBuilder.applicationLayer(artifact, List.of(),
+                "/app/app.jar", "/app/libs", "/app", "755", "65532:65532", List.of(),
+                List.of("/mnt/data", "/mnt/data/subdir")));
+    }
+
+    @Test void rejectsUnsafeImagePathsAndConfiguredFileCollisions() throws Exception {
+        for (String path : List.of("relative/file", "/app/../secret", "/app//secret", "/app/")) {
+            assertThrows(IllegalArgumentException.class, () -> ImageBuilder.applicationLayer(artifact, List.of(),
+                    path, "/app/libs", "/app", "755", "65532:65532", List.of(), List.of()));
+        }
+        ImageFile collision = new ImageFile();
+        collision.setSource(artifact.toFile());
+        collision.setDestination("/app/app.jar");
+        assertThrows(IllegalArgumentException.class, () -> ImageBuilder.applicationLayer(artifact, List.of(),
+                "/app/app.jar", "/app/libs", "/app", "755", "65532:65532", List.of(collision), List.of()));
+        collision.setDestination("/app/mount/file");
+        assertThrows(IllegalArgumentException.class, () -> ImageBuilder.applicationLayer(artifact, List.of(),
+                "/app/app.jar", "/app/libs", "/app", "755", "65532:65532", List.of(collision), List.of("/app/mount")));
     }
 
     @Test @EnabledOnOs(OS.LINUX)
@@ -361,7 +403,9 @@ class ImageBuilderTest {
             var s = settings("app");
             var selected = new ImageBuilder.Settings(s.destination(), s.base(), s.mainClass(), s.jvmFlags(),
                     s.args(), s.environment(), s.user(), s.offline(), true, false, null, null,
-                    List.of(), List.of(), include);
+                    List.of(), List.of(), include, "/app/app.jar", "/app", "auto", "755",
+                    "65532:65532", List.of(), List.of(), List.of(), null,
+                    include ? List.of(dependency.toFile()) : List.of());
             new ImageBuilder(config, selected, new SystemStreamLog()).build(ImageBuilder.Target.TAR);
             assertTrue(modules(config.output()).contains("java.sql"), "Dependency must still be analyzed");
             Set<String> entries = new HashSet<>();
@@ -381,6 +425,23 @@ class ImageBuilderTest {
             assertTrue(entries.contains("app/app.jar"));
             assertEquals(include, entries.stream().anyMatch(name -> name.startsWith("app/libs/") && name.endsWith(".jar")));
         }
+        var s = settings("app");
+        var analysisOnly = new ImageBuilder.Settings(s.destination(), s.base(), s.mainClass(), s.jvmFlags(),
+                s.args(), s.environment(), s.user(), s.offline(), true, false, null, null,
+                List.of(), List.of(), true, "/app/app.jar", "/app", "auto", "755",
+                "65532:65532", List.of(), List.of(), List.of(), null, List.of());
+        new ImageBuilder(config, analysisOnly, new SystemStreamLog()).build(ImageBuilder.Target.TAR);
+        assertFalse(imageEntries(root.resolve("slim-jre-images/slim.tar")).stream()
+                .anyMatch(name -> name.startsWith("app/libs/") && name.endsWith(".jar")),
+                "Analysis dependencies are not copied when the project packaging selection is empty");
+        var external = new ImageBuilder.Settings(s.destination(), s.base(), s.mainClass(), s.jvmFlags(),
+                s.args(), s.environment(), s.user(), s.offline(), true, false, null, null,
+                List.of(), List.of(), false, "/app/app.jar", "/app", "classpath", "755",
+                "65532:65532", List.of(), List.of(), List.of(dependency.toFile()), null);
+        new ImageBuilder(config, external, new SystemStreamLog()).build(ImageBuilder.Target.TAR);
+        assertTrue(imageEntries(root.resolve("slim-jre-images/slim.tar")).stream()
+                .anyMatch(name -> name.startsWith("app/libs/") && name.endsWith(".jar")),
+                "Explicit external dependencies are packaged independently of project dependency packaging");
     }
 
     @Test @EnabledOnOs(OS.LINUX)
@@ -453,38 +514,16 @@ class ImageBuilderTest {
     }
 
     @Test @EnabledOnOs(OS.LINUX)
-    void rejectsCrossVariantReportsAndHardLinkedTarOutputsBeforeGeneratingRuntime() throws Exception {
+    void rejectsHardLinkedTarOutputsBeforeGeneratingRuntime() throws Exception {
         var c = config(List.of());
-        var overlapping = new RuntimeBuilder.Config(c.artifact(), c.jdkHome(), c.output(), c.report(),
-                root.resolve("report-full.txt"), c.buildDirectory(), c.dependencies(), c.add(), c.exclude(),
-                c.ignoreMissing(), c.timeout(), c.cache(), c.validate(), c.compression(), c.stripDebug(),
-                c.excludeManPages(), c.excludeHeaderFiles(), c.bindServices(), c.validateApplication(),
-                c.applicationArguments(), c.applicationEnvironment());
-        var error = assertThrows(IOException.class, () -> new ImageBuilder(overlapping, settings("app"),
-                new SystemStreamLog()).build(ImageBuilder.Target.TAR));
-        assertTrue(error.getMessage().contains("reports overlap"));
-        assertFalse(Files.exists(c.output()));
         Path images = Files.createDirectories(root.resolve("slim-jre-images"));
         Files.createLink(images.resolve("slim.tar"), artifact);
         byte[] original = Files.readAllBytes(artifact);
-        error = assertThrows(IOException.class, () -> new ImageBuilder(c, settings("app"),
+        var error = assertThrows(IOException.class, () -> new ImageBuilder(c, settings("app"),
                 new SystemStreamLog()).build(ImageBuilder.Target.TAR));
         assertTrue(error.getMessage().contains("overlaps an input"));
         assertArrayEquals(original, Files.readAllBytes(artifact));
         assertFalse(Files.exists(c.output()));
-    }
-
-    @Test @EnabledOnOs(OS.LINUX)
-    void protectsUnmanagedFullRuntimeBeforeBuildingTheSlimImage() throws Exception {
-        var c = config(List.of());
-        Path full = Files.createDirectories(ImageBuilder.fullConfig(c).output());
-        Files.writeString(full.resolve("important.txt"), "keep");
-        var error = assertThrows(IOException.class, () -> new ImageBuilder(c, settings("app"),
-                new SystemStreamLog()).build(ImageBuilder.Target.TAR));
-        assertTrue(error.getMessage().contains("unmarked output"));
-        assertEquals("keep", Files.readString(full.resolve("important.txt")));
-        assertFalse(Files.exists(c.output()));
-        assertFalse(Files.exists(root.resolve("slim-jre-images")));
     }
 
     @Test @EnabledOnOs(OS.LINUX)
@@ -537,18 +576,19 @@ class ImageBuilderTest {
         var log = new SystemStreamLog() {
             @Override public void warn(CharSequence content) { warnings.append(content).append('\n'); }
         };
-        new ImageBuilder(c, settings(null, false, true, "bad name", "ojp:full",
+        new ImageBuilder(c, settings(null, false, true, "bad name", "example:full",
                 List.of("bad tag"), List.of("latest-full")), log).build(ImageBuilder.Target.TAR);
         assertTrue(warnings.toString().contains("libc and native libraries are not verified"));
         assertTrue(warnings.toString().contains("Alpine needs a musl JDK, not glibc"));
         assertTrue(warnings.toString().contains("fromImage"));
-        assertEquals(Set.of("ojp:full", "ojp:latest-full"), repoTags(images.resolve("full.tar")));
+        assertEquals(Set.of("example:full", "example:latest-full"), repoTags(images.resolve("full.tar")));
         assertEquals("keep slim", Files.readString(slim.resolve("important.txt")));
         assertTrue(Files.isSymbolicLink(c.report()));
         assertEquals("keep slim report", Files.readString(c.jsonReport()));
         assertTrue(Files.isSymbolicLink(images.resolve("slim.tar")));
         assertArrayEquals(original, Files.readAllBytes(artifact));
-        assertTrue(modules(root.resolve("runtime-full")).contains("java.base"));
+        assertFalse(Files.exists(root.resolve("runtime-full")));
+        assertTrue(Files.isRegularFile(Path.of(System.getProperty("java.home"), "bin", "javac")));
     }
 
     @Test @EnabledOnOs(OS.LINUX)
@@ -558,27 +598,47 @@ class ImageBuilderTest {
         var config = config(List.of("java.desktop"));
         Path unrelated = root.resolve("unrelated-input");
         Files.writeString(unrelated, "preserve shared inode");
+        Path extraConfig = root.resolve("extra.conf");
+        Files.writeString(extraConfig, "configured image file");
+        ImageFile extra = new ImageFile();
+        extra.setSource(extraConfig.toFile());
+        extra.setDestination("/etc/example/extra.conf");
+        extra.setFilePermissions("640");
+        extra.setOwnership("65532:65532");
         Path images = Files.createDirectories(root.resolve("slim-jre-images"));
         Files.createLink(images.resolve("slim.tar"), unrelated);
         Files.createLink(images.resolve("full.tar"), unrelated);
-        new ImageBuilder(config, settings("ojp:0.4.0-beta", true, true, null, null,
-                List.of("0.4.0-beta", "latest", "latest"), List.of("latest-full")),
+        var baseSettings = settings("example:0.4.0-beta", true, true, null, null,
+                List.of("0.4.0-beta", "latest", "latest"), List.of("latest-full"));
+        var mountedSettings = new ImageBuilder.Settings(baseSettings.destination(), baseSettings.base(),
+                baseSettings.mainClass(), baseSettings.jvmFlags(), baseSettings.args(), baseSettings.environment(),
+                baseSettings.user(), baseSettings.offline(), baseSettings.buildSlim(), baseSettings.buildFull(),
+                baseSettings.slimImage(), baseSettings.fullImage(), baseSettings.slimTags(), baseSettings.fullTags(),
+                false, "/app/app.jar", "/app", "auto", "755", "65532:65532", List.of(extra),
+                List.of("/var/lib/app"), List.of(), null);
+        new ImageBuilder(config, mountedSettings,
                 new SystemStreamLog()).build(ImageBuilder.Target.TAR);
         assertEquals("preserve shared inode", Files.readString(unrelated));
         assertFalse(Files.isSameFile(images.resolve("slim.tar"), unrelated));
         assertFalse(Files.isSameFile(images.resolve("full.tar"), unrelated));
-        var full = ImageBuilder.fullConfig(config);
         assertFalse(modules(config.output()).contains("java.sql"));
         assertFalse(modules(config.output()).contains("java.desktop"));
-        assertTrue(modules(full.output()).contains("java.sql"));
-        assertTrue(modules(full.output()).contains("java.desktop"));
+        String fullModules = command(List.of(Path.of(System.getProperty("java.home"), "bin", "java").toString(), "--list-modules"));
+        assertTrue(fullModules.contains("java.sql"));
+        assertTrue(fullModules.contains("java.desktop"));
         assertEquals("hello", command(List.of(config.output().resolve("bin/java").toString(), "-jar", artifact.toString())).trim());
-        assertEquals("hello", command(List.of(full.output().resolve("bin/java").toString(), "-jar", artifact.toString())).trim());
+        assertEquals("hello", command(List.of(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+                "-jar", artifact.toString())).trim());
         for (String variant : List.of("slim", "full")) {
             Path tar = root.resolve("slim-jre-images/" + variant + ".tar");
             Map<String, byte[]> json = new HashMap<>();
             boolean executable = false;
             boolean helper = false;
+            boolean compiler = false;
+            boolean moduleArchive = false;
+            boolean nativeLibrary = false;
+            boolean configuredFile = false;
+            boolean mountFile = false;
             try (var in = new TarArchiveInputStream(Files.newInputStream(tar))) {
                 var entry = in.getNextEntry();
                 while (entry != null) {
@@ -592,6 +652,11 @@ class ImageBuilderTest {
                             while (file != null) {
                                 if (file.getName().equals("opt/java/bin/java")) executable = (file.getMode() & 0111) == 0111;
                                 if (file.getName().equals("opt/java/lib/jspawnhelper")) helper = (file.getMode() & 0111) == 0111;
+                                if (file.getName().equals("opt/java/bin/javac")) compiler = true;
+                                if (file.getName().equals("opt/java/jmods/java.base.jmod")) moduleArchive = true;
+                                if (file.getName().equals("opt/java/lib/server/libjvm.so")) nativeLibrary = true;
+                                if (file.getName().equals("etc/example/extra.conf")) configuredFile = true;
+                                if (!file.isDirectory() && file.getName().startsWith("var/lib/app/")) mountFile = true;
                                 file = layer.getNextEntry();
                             }
                         }
@@ -602,8 +667,8 @@ class ImageBuilderTest {
             ObjectMapper mapper = new ObjectMapper();
             JsonNode imageManifest = mapper.readTree(json.get("manifest.json")).get(0);
             Set<String> expectedTags = variant.equals("slim")
-                    ? Set.of("ojp:0.4.0-beta-slim", "ojp:0.4.0-beta", "ojp:latest")
-                    : Set.of("ojp:0.4.0-beta-full", "ojp:latest-full");
+                    ? Set.of("example:0.4.0-beta-slim", "example:0.4.0-beta", "example:latest")
+                    : Set.of("example:0.4.0-beta-full", "example:latest-full");
             assertEquals(expectedTags, tags(imageManifest));
             assertEquals(expectedTags.size(), imageManifest.get("RepoTags").size());
             JsonNode imageConfig = mapper.readTree(json.get(imageManifest.get("Config").asText()));
@@ -616,22 +681,33 @@ class ImageBuilderTest {
             assertEquals(List.of("an argument"), mapper.convertValue(container.get("Cmd"), List.class));
             assertTrue(container.get("Env").toString().contains("JAVA_HOME=/opt/java"));
             assertTrue(container.get("Env").toString().contains("APP_MODE=test"));
+            assertTrue(container.get("Volumes").has("/var/lib/app"));
+            assertTrue(configuredFile);
+            assertFalse(mountFile);
             assertTrue(executable);
             assertTrue(helper);
+            if (variant.equals("full")) {
+                assertTrue(compiler);
+                assertTrue(moduleArchive);
+                assertTrue(nativeLibrary);
+            }
         }
         assertArrayEquals(original, Files.readAllBytes(artifact));
     }
 
     @Test @EnabledOnOs(OS.LINUX)
     @EnabledIfSystemProperty(named = "slimjre.test.docker", matches = "true")
-    void selectedBaseRunsBothImagesWithNativeZlibAndConfiguredLogPaths() throws Exception {
+    void selectedBaseSupportsNativeLibrariesEnvironmentAndWritablePaths() throws Exception {
         Path source = root.resolve("NativeProbe.java");
         Files.writeString(source, "public class NativeProbe { public static void main(String[] args) throws Exception { "
                 + "System.load(\"/lib/\" + System.getProperty(\"os.arch\").replace(\"amd64\", \"x86_64\") + \"-linux-gnu/libz.so.1\"); "
-                + "var log = java.nio.file.Path.of(System.getProperty(\"ojp.server.log.file\")); "
+                + "var log = java.nio.file.Path.of(System.getProperty(\"app.log.file\")); "
                 + "java.nio.file.Files.createDirectories(log.getParent()); "
-                + "java.nio.file.Files.writeString(log, \"log probe\"); "
-                + "if (!\"/opt/ojp/ojp-libs\".equals(System.getenv(\"OJP_LIBS_PATH\"))) throw new AssertionError(\"driver path\"); "
+                + "java.nio.file.Files.writeString(log, \"container probe\"); "
+                + "java.nio.file.Files.writeString(java.nio.file.Path.of(\"writable.txt\"), \"non-root writable\"); "
+                + "if (!\"/opt/app-data\".equals(System.getenv(\"APP_DATA_PATH\"))) throw new AssertionError(\"data path\"); "
+                + "if (!\"mounted\".equals(java.nio.file.Files.readString(java.nio.file.Path.of(System.getenv(\"APP_DATA_PATH\"), \"mounted.txt\")))) "
+                + "throw new AssertionError(\"runtime mount\"); "
                 + "byte[] input = \"native-library-smoke-ok\".getBytes(java.nio.charset.StandardCharsets.UTF_8); "
                 + "var bytes = new java.io.ByteArrayOutputStream(); "
                 + "try (var zip = new java.util.zip.GZIPOutputStream(bytes)) { zip.write(input); } "
@@ -648,25 +724,36 @@ class ImageBuilderTest {
         }
         String base = System.getProperty("slimjre.test.fromImage");
         assertNotNull(base, "Select a glibc test base with -Dslimjre.test.fromImage");
-        String name = "slim-jre-native-test:" + UUID.randomUUID();
+        String name = "slim-jre-image-test:" + UUID.randomUUID();
         String aliasTag = "alias-" + UUID.randomUUID();
+        Path mountedData = Files.createDirectories(root.resolve("mounted-data"));
+        Files.writeString(mountedData.resolve("mounted.txt"), "mounted");
         var settings = new ImageBuilder.Settings(name, base, null, List.of("--enable-native-access=ALL-UNNAMED",
-                "-Dojp.server.log.file=/tmp/ojp-logs/ojp-server.log"), List.of(),
-                Map.of("OJP_LIBS_PATH", "/opt/ojp/ojp-libs"), "65532:65532", false,
-                true, true, null, null, List.of(aliasTag + "-slim"), List.of(aliasTag + "-full"));
+                "-Dapp.log.file=/tmp/test-logs/app.log"), List.of(),
+                Map.of("APP_DATA_PATH", "/opt/baked-data"), "65532:65532", false,
+                true, true, null, null, List.of(aliasTag + "-slim"), List.of(aliasTag + "-full"),
+                false, "/app/app.jar", "/app", "auto", "755", "65532:65532", List.of(),
+                List.of("/opt/app-data"), List.of(), null);
         try {
             new ImageBuilder(config(List.of()), settings, new SystemStreamLog()).build(ImageBuilder.Target.DOCKER);
             for (String variant : List.of("slim", "full")) {
                 assertEquals("native-library-smoke-ok",
-                        command(List.of("docker", "run", "--rm", name + "-" + variant)).trim());
-                String alias = "slim-jre-native-test:" + aliasTag + "-" + variant;
+                        command(List.of("docker", "run", "--rm", "-v",
+                                mountedData + ":/opt/app-data", "-e", "APP_DATA_PATH=/opt/app-data",
+                                name + "-" + variant)).trim());
+                if (variant.equals("full")) {
+                    assertTrue(command(List.of("docker", "run", "--rm", "--entrypoint",
+                            "/opt/java/bin/javac", name + "-full", "-version")).contains("javac"));
+                }
+                String alias = "slim-jre-image-test:" + aliasTag + "-" + variant;
                 assertEquals(command(List.of("docker", "image", "inspect", "--format", "{{.Id}}", name + "-" + variant)),
                         command(List.of("docker", "image", "inspect", "--format", "{{.Id}}", alias)));
-                assertEquals("native-library-smoke-ok", command(List.of("docker", "run", "--rm", alias)).trim());
+                assertEquals("native-library-smoke-ok", command(List.of("docker", "run", "--rm", "-v",
+                        mountedData + ":/opt/app-data", "-e", "APP_DATA_PATH=/opt/app-data", alias)).trim());
             }
         } finally {
             command(List.of("docker", "image", "rm", "--force", name + "-slim", name + "-full",
-                    "slim-jre-native-test:" + aliasTag + "-slim", "slim-jre-native-test:" + aliasTag + "-full"));
+                    "slim-jre-image-test:" + aliasTag + "-slim", "slim-jre-image-test:" + aliasTag + "-full"));
         }
     }
 
@@ -687,6 +774,25 @@ class ImageBuilderTest {
             }
         }
         throw new AssertionError("Missing image manifest");
+    }
+
+    private static Set<String> imageEntries(Path tar) throws Exception {
+        Set<String> names = new HashSet<>();
+        try (var in = new TarArchiveInputStream(Files.newInputStream(tar))) {
+            for (var entry = in.getNextEntry(); entry != null; entry = in.getNextEntry()) {
+                if (entry.isDirectory() || entry.getName().endsWith(".json")) continue;
+                byte[] bytes = in.readAllBytes();
+                var stream = bytes.length > 2 && bytes[0] == 0x1f && bytes[1] == (byte) 0x8b
+                        ? new GzipCompressorInputStream(new ByteArrayInputStream(bytes))
+                        : new ByteArrayInputStream(bytes);
+                try (var layer = new TarArchiveInputStream(stream)) {
+                    for (var file = layer.getNextEntry(); file != null; file = layer.getNextEntry()) {
+                        names.add(file.getName());
+                    }
+                }
+            }
+        }
+        return names;
     }
 
     private static Set<String> tags(JsonNode manifest) {
