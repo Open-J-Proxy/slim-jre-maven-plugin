@@ -51,6 +51,44 @@ class RuntimeBuilderTest {
     private RuntimeBuilder builder(RuntimeBuilder.Config config) throws IOException { return new RuntimeBuilder(config, new SystemStreamLog()); }
     private Path jdk(int version) { return Path.of("/usr/lib/jvm/temurin-" + version + "-jdk-amd64"); }
 
+    @Test void majorVersionHandlesJvmDiagnosticsAndRejectsInvalidOutput() throws Exception {
+        assertEquals(21, RuntimeBuilder.majorVersion(
+                "Picked up JAVA_TOOL_OPTIONS: -Djavax.net.ssl.trustStore=/path/to/cacerts\n21.0.13"));
+        assertEquals(17, RuntimeBuilder.majorVersion("openjdk 17.0.12+7-LTS"));
+        IOException invalid = assertThrows(IOException.class,
+                () -> RuntimeBuilder.majorVersion("Picked up JAVA_TOOL_OPTIONS: -Dexample=true\nnot a version"));
+        assertTrue(invalid.getMessage().contains("Cannot determine JDK version"));
+        assertTrue(invalid.getMessage().contains("not a version"));
+    }
+
+    @Test void versionCommandPreservesJavaToolOptionsOutputAndFailureDiagnostics() throws Exception {
+        if (!Files.isExecutable(Path.of("/bin/sh"))) return;
+        Path script = root.resolve("jdeps");
+        Files.writeString(script, "#!/bin/sh\n"
+                + "if [ \"$1\" = \"--fail\" ]; then\n"
+                + "  echo 'Invalid jdeps option' >&2\n"
+                + "  exit 7\n"
+                + "fi\n"
+                + "echo \"Picked up JAVA_TOOL_OPTIONS: $JAVA_TOOL_OPTIONS\"\n"
+                + "echo '21.0.13'\n");
+        assertTrue(script.toFile().setExecutable(true));
+
+        RuntimeBuilder b = builder(config(Path.of(System.getProperty("java.home")), List.of(), List.of(), false, false, 2));
+        java.lang.reflect.Method command = RuntimeBuilder.class.getDeclaredMethod("command", List.class, Map.class);
+        command.setAccessible(true);
+        String output = (String) command.invoke(b, List.of(script.toString()),
+                Map.of("JAVA_TOOL_OPTIONS", "-Djavax.net.ssl.trustStore=/path/to/cacerts"));
+        assertTrue(output.contains("Picked up JAVA_TOOL_OPTIONS"));
+        assertEquals(21, RuntimeBuilder.majorVersion(output));
+
+        java.lang.reflect.InvocationTargetException failure = assertThrows(java.lang.reflect.InvocationTargetException.class,
+                () -> command.invoke(b, List.of(script.toString(), "--fail"), Map.of()));
+        Throwable cause = failure.getCause();
+        assertInstanceOf(IOException.class, cause);
+        assertTrue(cause.getMessage().contains("Command failed (7)"));
+        assertTrue(cause.getMessage().contains("Invalid jdeps option"));
+    }
+
     @Test void missingJdkComponentsFailBeforeWritingWithRepairInstructions() throws Exception {
         Path jdk = Files.createDirectories(root.resolve("incomplete-jdk"));
         var c = config(jdk, List.of(), List.of(), false, false, 2);
