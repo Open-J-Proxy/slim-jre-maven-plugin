@@ -68,6 +68,10 @@ Inspect workflow logs and Portal state for the exact coordinates/version
 publication failed. Nothing is pushed to Git before Central publication succeeds;
 the only earlier change is an empty "verify Git push access" commit.
 
+In particular, an `Unrecognized field "warnings"` error while waiting for
+deployment status can occur after the bundle was uploaded and published. Check
+the Portal before retrying; the sources and Javadoc may already be included.
+
 - **Published:** never republish immutable versions. If pushing or the GitHub
   Release failed, recreate the tag, version bump and release manually from the
   logged commands; artifact corrections require a new version.
