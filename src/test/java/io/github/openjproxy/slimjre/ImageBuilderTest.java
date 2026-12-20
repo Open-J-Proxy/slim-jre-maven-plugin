@@ -507,6 +507,7 @@ class ImageBuilderTest {
         assertTrue(Files.isSymbolicLink(files.get("/opt/java/legal/LICENSE").getSourceFile()));
         assertEquals("COPYRIGHT", Files.readSymbolicLink(files.get("/opt/java/legal/LICENSE").getSourceFile()).toString());
         assertTrue(Files.isSymbolicLink(files.get("/opt/java/licenses").getSourceFile()));
+        assertEquals("755", files.get("/opt/java/licenses").getPermissions().toOctalString());
         assertEquals("legal", Files.readSymbolicLink(files.get("/opt/java/licenses").getSourceFile()).toString());
         Files.createSymbolicLink(runtime.resolve("outside"), artifact);
         assertThrows(IOException.class, () -> ImageBuilder.runtimeLayer(runtime));
@@ -523,6 +524,7 @@ class ImageBuilderTest {
             absoluteFiles.put(entry.getExtractionPath().toString(), entry);
         }
         assertFalse(Files.isSymbolicLink(absoluteFiles.get("/opt/java/legal/absolute").getSourceFile()));
+        assertEquals("755", absoluteFiles.get("/opt/java/legal/absolute").getPermissions().toOctalString());
         assertEquals("copyright", Files.readString(
                 absoluteFiles.get("/opt/java/legal/absolute").getSourceFile()));
     }

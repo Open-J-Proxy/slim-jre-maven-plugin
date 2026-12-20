@@ -16,6 +16,8 @@ import org.apache.maven.plugin.logging.SystemStreamLog;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 
 class RuntimeBuilderTest {
     private Path root;
@@ -114,6 +116,17 @@ class RuntimeBuilderTest {
             assertTrue(bin.resolve(tool + suffix).toFile().setExecutable(true));
         }
         builder(c).validateConfiguration("build");
+    }
+
+    @Test @EnabledOnOs(OS.LINUX)
+    void rejectsSymlinkedJdkModule() throws Exception {
+        Path jdk = Files.createDirectories(root.resolve("jdk"));
+        Path jmods = Files.createDirectories(jdk.resolve("jmods"));
+        Path external = Files.writeString(root.resolve("external.jmod"), "module");
+        Files.createSymbolicLink(jmods.resolve("java.base.jmod"), external);
+        var error = assertThrows(IOException.class,
+                () -> builder(config(jdk, List.of(), List.of(), false, false, 2)).validateJdk("build"));
+        assertTrue(error.getMessage().contains("must belong to the selected JDK"));
     }
 
     @Test void analyzesAndRejectsTransitiveExclusionsAndUnknownModules() throws Exception {

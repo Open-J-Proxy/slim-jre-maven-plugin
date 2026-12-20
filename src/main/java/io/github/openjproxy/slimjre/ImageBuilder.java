@@ -724,7 +724,9 @@ final class ImageBuilder {
                 throw new IOException("Runtime symlink escapes runtime directory: " + source);
             }
         } else {
-            target = source.getParent().resolve(linkTarget);
+            Path parent = source.getParent();
+            if (parent == null) throw new IOException("Runtime symlink has no parent: " + source);
+            target = parent.resolve(linkTarget);
             if (!target.startsWith(root)) {
                 throw new IOException("Runtime symlink escapes runtime directory: " + source);
             }
@@ -757,13 +759,7 @@ final class ImageBuilder {
         if (!directory && !Files.isRegularFile(real, LinkOption.NOFOLLOW_LINKS)) {
             throw new IOException("Unsupported runtime symlink target: " + source);
         }
-        if (absoluteLink) {
-            layer.addEntry(real, destination,
-                    FilePermissions.fromOctalString(directory || Files.isExecutable(real) ? "755" : "755"));
-            return;
-        }
-        layer.addEntry(source, destination,
-                FilePermissions.fromOctalString(directory || Files.isExecutable(real) ? "755" : "755"));
+        layer.addEntry(absoluteLink ? real : source, destination, FilePermissions.fromOctalString("755"));
     }
 
     private static void addRuntime(FileEntriesLayer.Builder layer, Path source, Path root,

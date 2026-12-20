@@ -134,7 +134,8 @@ to host paths. Distro links to optional external documentation or a missing
 external links fail safely.
 
 Container builds require a Linux JDK and a `fromImage` with a matching CPU
-architecture and compatible libc/native libraries. The selected JDK must
+architecture and compatible libc/native libraries. Run Maven on Linux; on
+macOS or Windows, use a Linux build environment. The selected JDK must
 contain `java`, `jdeps`, `jlink`, and `jmods`; the JDK and `jmods` must come
 from the same distribution, version, architecture, and libc family. A JDK
 without `jmods` fails with an actionable error. The plugin does not cross
